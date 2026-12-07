@@ -12,8 +12,10 @@ import (
 	"github.com/lrgalego/pictura/internal/elevenlabs"
 	"github.com/lrgalego/pictura/internal/gemini"
 	"github.com/lrgalego/pictura/internal/meta"
+	"github.com/lrgalego/pictura/internal/openai"
 	"github.com/lrgalego/pictura/internal/store"
 	"github.com/lrgalego/pictura/internal/usage"
+	"github.com/lrgalego/pictura/web/views"
 )
 
 func TestAdminIsForAdmins(t *testing.T) {
@@ -241,5 +243,45 @@ func TestAdminGemini(t *testing.T) {
 	resp.Body.Close()
 	if strings.Contains(string(b), "Out of prepaid credits") || !strings.Contains(string(b), "Worked since") {
 		t.Errorf("after a working call:\n%s", b)
+	}
+}
+
+// The letterer is OpenAI's when its key is set up, Meta's otherwise; pages
+// read before the switch still count for it.
+func TestAdminLetterer(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	letterer := func(s *server) views.AdminAgent {
+		t.Helper()
+		v, err := s.adminView(httptest.NewRequest("GET", "/admin", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range v.Agents {
+			if a.Name == "Letterer" {
+				return a
+			}
+		}
+		t.Fatal("no letterer")
+		return views.AdminAgent{}
+	}
+	if a := letterer(&server{st: e.st, meta: meta.New("k")}); a.Service != "Muse Spark" || a.Model != meta.DefaultTextModel {
+		t.Errorf("without OpenAI: %s, %s", a.Service, a.Model)
+	}
+	withOpenAI := &server{st: e.st, meta: meta.New("k"), openai: openai.New("k")}
+	if a := letterer(withOpenAI); a.Service != "OpenAI" || a.Model != "gpt-6-luna" {
+		t.Errorf("with OpenAI: %s, %s", a.Service, a.Model)
+	}
+	for _, c := range []usage.Call{
+		{Provider: usage.Meta, Kind: usage.Chat, Model: "muse-spark", Op: "lettering", OK: true, InputTokens: 3600},
+		{Provider: usage.OpenAI, Kind: usage.Chat, Model: "gpt-6-luna", Op: "lettering", OK: true, InputTokens: 3300, OutputTokens: 1100},
+		{Provider: usage.OpenRouter, Kind: usage.Chat, Model: "anthropic/claude-haiku-5.5", Op: "lettering", OK: true, InputTokens: 600, OutputTokens: 4000},
+	} {
+		if err := e.st.RecordCall(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a := letterer(withOpenAI); !strings.Contains(a.Service, "OpenAI") || !strings.Contains(a.Service, "Muse Spark") || !strings.Contains(a.Service, "OpenRouter") || !strings.HasPrefix(a.Model, "gpt-6-luna") || !strings.Contains(a.Model, "anthropic/claude-haiku-5.5") || a.Usage.Calls != 3 || a.Status != views.AgentOK {
+		t.Errorf("after both read pages: %s, %s, %+v", a.Service, a.Model, a.Usage)
 	}
 }

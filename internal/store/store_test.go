@@ -63,11 +63,22 @@ func TestOpenIsIdempotentAndMigrates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A story that picked a model for a role, back when the steps offered one.
+	ctx := context.Background()
+	u, _ := s.CreateUser(ctx, "w", "W", "h")
+	st, _ := s.CreateStory(ctx, u.ID, "T", "script", "", "comic")
+	if err := s.SetStoryModel(ctx, st.ID, "pages", "gemini-3-pro-image"); err != nil {
+		t.Fatal(err)
+	}
 	s.Close()
-	// Reopening runs the migration again, including addColumn's no-op path.
+	// Reopening runs the migration again, including addColumn's no-op path,
+	// and clears the pick: every story uses the same models now.
 	s, err = Open(dir, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got, err := s.Story(ctx, st.ID); err != nil || len(got.Models) != 0 {
+		t.Fatalf("picks after reopening: %+v %v", got.Models, err)
 	}
 	s.Close()
 	if _, err := Open(filepath.Join(dir, "missing", "\x00bad"), nil); err == nil {

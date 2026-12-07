@@ -23,6 +23,8 @@ import (
 	"github.com/lrgalego/pictura/internal/gemini"
 	"github.com/lrgalego/pictura/internal/meta"
 	"github.com/lrgalego/pictura/internal/models"
+	"github.com/lrgalego/pictura/internal/openai"
+	"github.com/lrgalego/pictura/internal/openrouter"
 	"github.com/lrgalego/pictura/internal/pipeline"
 	"github.com/lrgalego/pictura/internal/store"
 	"github.com/lrgalego/pictura/internal/usage"
@@ -33,7 +35,7 @@ func main() {
 	host := flag.String("host", "127.0.0.1", "listen address (the container passes 0.0.0.0)")
 	port := flag.Int("port", 8080, "listen port")
 	dataDir := flag.String("data", "./data", "directory for the SQLite database and generated images")
-	envFile := flag.String("env-file", ".env", "optional KEY=VALUE file loaded into the environment (META_API_KEY, GEMINI_API_KEY, ELEVENLABS_API_KEY)")
+	envFile := flag.String("env-file", ".env", "optional KEY=VALUE file loaded into the environment (META_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, GEMINI_API_KEY, ELEVENLABS_API_KEY)")
 	fakeAI := flag.Bool("fake-ai", false, "use the offline fake model and voice providers even if API keys are set")
 	healthCheck := flag.Bool("health-check", false, "probe /healthz on 127.0.0.1 and exit; used by the container healthcheck")
 	enableUser := flag.String("enable-user", "", "enable this account and exit (signing up does not enable an account)")
@@ -109,7 +111,8 @@ func main() {
 	if eleven != nil {
 		eleven.Record = record
 	}
-	// Each story picks its models per role from what is configured here.
+	// Each role's model comes from what is configured here: the default,
+	// or the one a story picked back when it could.
 	router := &models.Router{Meta: metaClient, Eleven: eleven}
 	var geminiClient *gemini.Client
 	if gkey := strings.TrimSpace(os.Getenv("GEMINI_API_KEY")); gkey != "" && !*fakeAI {
@@ -124,9 +127,33 @@ func main() {
 	runner := jobs.New(st, ai, 3)
 	runner.Voice = voice
 	runner.Models = router
+	// The lettering is read by OpenAI when its key is set, by Meta otherwise.
+	// With an OpenRouter key too, a page OpenAI fails to read twice goes to
+	// the stand-in there, which is asked in its own way.
+	var openaiClient *openai.Client
+	var standIn *openrouter.Client
+	switch okey := strings.TrimSpace(os.Getenv("OPENAI_API_KEY")); {
+	case metaClient == nil:
+	case okey == "":
+		log.Printf("OPENAI_API_KEY is not set — the lettering is read by %s", metaClient.TextModel)
+	default:
+		openaiClient = openai.New(okey)
+		openaiClient.Record = record
+		runner.Letterers = []pipeline.Letterer{{Chat: openaiClient}}
+		log.Printf("OpenAI API: lettering read by %s (%s reasoning)", openaiClient.Model, openaiClient.Effort)
+		if rkey := strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY")); rkey != "" {
+			standIn = openrouter.New(rkey)
+			standIn.Record = record
+			openaiClient.Backoff = openaiClient.Backoff[:1] // one retry, then the stand-in
+			runner.Letterers = append(runner.Letterers, pipeline.Letterer{Chat: standIn, Pixels: true})
+			log.Printf("OpenRouter: %s (reasoning: %s) stands in when OpenAI fails twice", standIn.Model, standIn.Effort)
+		} else {
+			log.Printf("OPENROUTER_API_KEY is not set — no stand-in when OpenAI cannot read a page")
+		}
+	}
 	srv := &http.Server{
 		Addr:              fmt.Sprintf("%s:%d", *host, *port),
-		Handler:           web.Router(web.Deps{Store: st, Jobs: runner, Fake: key == "" || *fakeAI, Voice: voice, Models: router, Meta: metaClient, Gemini: geminiClient, Eleven: eleven}),
+		Handler:           web.Router(web.Deps{Store: st, Jobs: runner, Fake: key == "" || *fakeAI, Voice: voice, Models: router, Meta: metaClient, OpenAI: openaiClient, OpenRouter: standIn, Gemini: geminiClient, Eleven: eleven}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	log.Printf("listening on %s", srv.Addr)

@@ -10,7 +10,6 @@ import (
 	"github.com/lrgalego/htmx-ds/layout"
 
 	"github.com/lrgalego/pictura/internal/jobs"
-	"github.com/lrgalego/pictura/internal/models"
 	"github.com/lrgalego/pictura/internal/store"
 	"github.com/lrgalego/pictura/web/views"
 )
@@ -35,7 +34,6 @@ func (s *server) worldView(r *http.Request, st *store.Story) (views.WorldView, e
 	return views.WorldView{
 		Story: st, Elements: world, Job: job, Working: working, PageCount: len(pages),
 		Ready: len(world) > 0 && jobs.WorldReady(world),
-		Pick:  s.modelPick(st, models.World),
 	}, nil
 }
 

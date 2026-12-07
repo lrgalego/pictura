@@ -8,6 +8,7 @@ import (
 	xdraw "image/draw"
 	_ "image/jpeg"
 	_ "image/png"
+	"log"
 	"math"
 	"sort"
 	"strings"
@@ -58,21 +59,36 @@ type LetterLine struct {
 
 const narratorName = "NARRATOR"
 
-var letteringSchema = obj(map[string]any{
-	"lines": arr(obj(map[string]any{
-		"panel":   integer("1-based panel number"),
-		"kind":    map[string]any{"type": "string", "enum": []any{"bubble", "caption", "title", "sfx"}},
-		"speaker": str("For a speech or thought bubble, the cast name of who says it; NARRATOR for captions, titles and sound effects"),
-		"text":    str("The lettering exactly as drawn"),
-		"words": arr(obj(map[string]any{
-			"w":  str("One word exactly as drawn, with its punctuation"),
-			"x1": integer("Left edge, 0..1000 of the image width"),
-			"y1": integer("Top edge, 0..1000 of the image height"),
-			"x2": integer("Right edge, 0..1000 of the image width"),
-			"y2": integer("Bottom edge, 0..1000 of the image height"),
-		}, "w", "x1", "y1", "x2", "y2")),
-	}, "panel", "kind", "speaker", "text", "words")),
-}, "lines")
+// letteringSchemaIn is the answer of a page reading, its word boxes in the
+// given units across (x) and down (y) the image.
+func letteringSchemaIn(x, y string) map[string]any {
+	return obj(map[string]any{
+		"lines": arr(obj(map[string]any{
+			"panel":   integer("1-based panel number"),
+			"kind":    map[string]any{"type": "string", "enum": []any{"bubble", "caption", "title", "sfx"}},
+			"speaker": str("For a speech or thought bubble, the cast name of who says it; NARRATOR for captions, titles and sound effects"),
+			"text":    str("The lettering exactly as drawn"),
+			"words": arr(obj(map[string]any{
+				"w":  str("One word exactly as drawn, with its punctuation"),
+				"x1": integer("Left edge, " + x),
+				"y1": integer("Top edge, " + y),
+				"x2": integer("Right edge, " + x),
+				"y2": integer("Bottom edge, " + y),
+			}, "w", "x1", "y1", "x2", "y2")),
+		}, "panel", "kind", "speaker", "text", "words")),
+	}, "lines")
+}
+
+var (
+	letteringSchema       = letteringSchemaIn("0..1000 of the image width", "0..1000 of the image height")
+	letteringSchemaPixels = letteringSchemaIn("in pixels of the image", "in pixels of the image")
+)
+
+// How a page reading is asked for its word boxes.
+const (
+	boxesPerMille = "in coordinates normalized to 0..1000 of the image width (x) and height (y)"
+	boxesInPixels = "in pixels of the image"
+)
 
 const letteringPersona = `You are a comic letterer's assistant. You read the lettering on a finished comic page exactly as it is drawn, word for word, and say where each word is. Answer only with JSON matching the schema.`
 
@@ -92,10 +108,15 @@ type sparkLine struct {
 	Words   []sparkWord `json:"words"`
 }
 
-// LetteringPrompt is what Muse Spark is asked about a page.
+// LetteringPrompt is what a model is asked about a page.
 func LetteringPrompt(chars []*store.Character, page *store.Page) string {
+	return letteringPrompt(chars, page, boxesPerMille)
+}
+
+// letteringPrompt asks for the word boxes in the given units.
+func letteringPrompt(chars []*store.Character, page *store.Page, boxes string) string {
 	var b strings.Builder
-	b.WriteString("Transcribe every piece of lettering on this comic page (speech and thought bubbles, captions, the title, sound effects) exactly as drawn, in reading order: panels left to right, top to bottom; within a panel, captions first, then bubbles in the order they are read. For each piece give the panel number, the kind, the speaker, the text, and every word with its tight bounding box in coordinates normalized to 0..1000 of the image width (x) and height (y). Follow each bubble's tail to its speaker and use the script below as a guide; captions, titles and sound effects are spoken by NARRATOR. Skip page numbers, signatures and text that is part of the scenery (signs, clothing).\n\nCAST:\n")
+	b.WriteString("Transcribe every piece of lettering on this comic page (speech and thought bubbles, captions, the title, sound effects) exactly as drawn, in reading order: panels left to right, top to bottom; within a panel, captions first, then bubbles in the order they are read. For each piece give the panel number, the kind, the speaker, the text, and every word with its tight bounding box " + boxes + ". Follow each bubble's tail to its speaker and use the script below as a guide; captions, titles and sound effects are spoken by NARRATOR. Skip page numbers, signatures and text that is part of the scenery (signs, clothing).\n\nCAST:\n")
 	for _, c := range chars {
 		fmt.Fprintf(&b, "- %s\n", c.Name)
 	}
@@ -118,13 +139,89 @@ func PageScript(page *store.Page) string {
 	return b.String()
 }
 
-// ReadPage builds the lettering map of a drawn page. The Spark reading is
-// required; the segmentation is best effort (without it, Spark's boxes
-// are used as they are).
+// Chatter answers one exchange with a model: AI's ChatJSON alone.
+type Chatter interface {
+	ChatJSON(ctx context.Context, system, user string, images []Image, schemaName string, schema map[string]any, out any) error
+}
+
+// Letterer is a model that reads the lettering off a drawn page, and how
+// it has to be asked.
+type Letterer struct {
+	Chat Chatter
+	// Pixels asks for the word boxes in the image's pixels, for a model
+	// that answers in pixels whatever scale it is asked for. Claude Haiku
+	// does: asked for 0..1000 it put a fifth of the lines on their
+	// balloon, asked for pixels 96% (it said as much when shown its own
+	// boxes and asked why they were off).
+	Pixels bool
+}
+
+// read asks the model for the page's lettering, word boxes on the 0..1000
+// scale whatever it was asked for.
+func (r Letterer) read(ctx context.Context, chars []*store.Character, page *store.Page, png []byte, w, h int) ([]sparkLine, error) {
+	prompt, schema := letteringPrompt(chars, page, boxesPerMille), letteringSchema
+	if r.Pixels {
+		prompt = letteringPrompt(chars, page, boxesInPixels) + fmt.Sprintf("\nCOORDINATES: the image is %d pixels wide and %d pixels tall. Give every box in pixels of this image: x from 0 at the left edge to %d at the right edge, y from 0 at the top edge to %d at the bottom edge.\n", w, h, w, h)
+		schema = letteringSchemaPixels
+	}
+	var out struct {
+		Lines []sparkLine `json:"lines"`
+	}
+	if err := r.Chat.ChatJSON(ctx, letteringPersona, prompt, []Image{{Label: "The comic page", PNG: png}}, "lettering", schema, &out); err != nil {
+		return nil, err
+	}
+	if r.Pixels && w > 0 && h > 0 {
+		perMille := func(v, size int) int { return int(math.Round(float64(v) * 1000 / float64(size))) }
+		for _, l := range out.Lines {
+			for i, word := range l.Words {
+				l.Words[i].X1, l.Words[i].X2 = perMille(word.X1, w), perMille(word.X2, w)
+				l.Words[i].Y1, l.Words[i].Y2 = perMille(word.Y1, h), perMille(word.Y2, h)
+			}
+		}
+	}
+	return out.Lines, nil
+}
+
+// readLettering asks each reader in turn until one answers: a page still
+// gets read when its usual reader is down, out of credits or answers
+// nonsense.
+func readLettering(ctx context.Context, readers []Letterer, chars []*store.Character, page *store.Page, png []byte, w, h int) ([]sparkLine, error) {
+	var failed error
+	for i, r := range readers {
+		lines, err := r.read(ctx, chars, page, png, w, h)
+		if err == nil {
+			return lines, nil
+		}
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		if failed != nil {
+			err = fmt.Errorf("%w (asked after: %v)", err, failed)
+		}
+		failed = err
+		if i < len(readers)-1 {
+			log.Printf("lettering: %v — asking the next reader", err)
+		}
+	}
+	return nil, failed
+}
+
+// ReadPage builds the lettering map of a drawn page, read by ai itself.
 func ReadPage(ctx context.Context, ai AI, chars []*store.Character, page *store.Page, png []byte) ([]LetterLine, error) {
+	return ReadPageWith(ctx, ai, nil, chars, page, png)
+}
+
+// ReadPageWith builds the lettering map of a drawn page. The readers are
+// asked in turn until one reads it (none given, ai reads); ai finds the
+// balloons. A reading is required; the segmentation is best effort
+// (without it, the reader's boxes are used as they are).
+func ReadPageWith(ctx context.Context, ai AI, readers []Letterer, chars []*store.Character, page *store.Page, png []byte) ([]LetterLine, error) {
 	img, _, err := image.Decode(bytes.NewReader(png))
 	if err != nil {
 		return nil, fmt.Errorf("the page image cannot be read: %w", err)
+	}
+	if len(readers) == 0 {
+		readers = []Letterer{{Chat: ai}}
 	}
 	var (
 		wg              sync.WaitGroup
@@ -133,15 +230,12 @@ func ReadPage(ctx context.Context, ai AI, chars []*store.Character, page *store.
 	wg.Add(2)
 	go func() { defer wg.Done(); bubbles, _ = ai.Segment(ctx, png, "speech bubble") }()
 	go func() { defer wg.Done(); labels, _ = ai.Segment(ctx, png, "caption") }()
-	var out struct {
-		Lines []sparkLine `json:"lines"`
-	}
-	err = ai.ChatJSON(ctx, letteringPersona, LetteringPrompt(chars, page), []Image{{Label: "The comic page", PNG: png}}, "lettering", letteringSchema, &out)
+	lines, err := readLettering(ctx, readers, chars, page, png, img.Bounds().Dx(), img.Bounds().Dy())
 	wg.Wait()
 	if err != nil {
 		return nil, err
 	}
-	return layout(toGray(img), out.Lines, append(bubbles, labels...), chars, page), nil
+	return layout(toGray(img), lines, append(bubbles, labels...), chars, page), nil
 }
 
 // Remeasure places lines already read from a page (and voiced) on its art

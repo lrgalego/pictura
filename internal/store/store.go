@@ -182,6 +182,11 @@ CREATE INDEX IF NOT EXISTS page_lines_page ON page_lines(page_id, seq);
 	if err := s.addColumn("stories", "models", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	// The steps no longer offer a pick of models: stories made when they did
+	// use the same ones as every other story.
+	if _, err := s.db.Exec(`UPDATE stories SET models = '' WHERE models != ''`); err != nil {
+		return err
+	}
 	if err := s.addColumn("stories", "narrator_voice", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}

@@ -62,8 +62,8 @@ var agents = []agentInfo{
 }
 
 // agentKey is how a call finds its agent: by what it made and for whom,
-// whichever provider made it, as a story may pick Meta or Gemini for a
-// role. A segmentation counts for its role whatever it looked for, and
+// whichever provider made it, as a role's model can differ between stories
+// and over time. A segmentation counts for its role whatever it looked for, and
 // every voiced line for the narrator.
 func agentKey(kind, op string) string {
 	if kind == usage.Segment || kind == usage.Speech || kind == usage.Sound {
@@ -138,6 +138,9 @@ func (s *server) models() map[string]string {
 		m[usage.Meta+"/"+usage.Image] = s.meta.ImageModel
 		m[usage.Meta+"/"+usage.Segment] = s.meta.SegmentModel
 	}
+	if s.openai != nil {
+		m[usage.OpenAI+"/"+usage.Chat] = s.openai.Model
+	}
 	if s.eleven != nil {
 		m[usage.ElevenLabs+"/"+usage.Speech] = s.eleven.Model
 		m[usage.ElevenLabs+"/"+usage.Sound] = elevenlabs.SoundModel
@@ -159,7 +162,11 @@ func agentRows(used []store.AgentUsage, states []store.AgentState, models map[st
 		return rows[key]
 	}
 	for _, a := range agents {
-		add(agentKey(a.kind, a.op), views.AdminAgent{Name: a.name, Role: a.role, Service: serviceName(a.provider, a.kind), Model: models[a.provider+"/"+a.kind], Status: views.AgentIdle})
+		provider := a.provider
+		if a.op == "lettering" && models[usage.OpenAI+"/"+usage.Chat] != "" {
+			provider = usage.OpenAI // the lettering is read by OpenAI when it is set up
+		}
+		add(agentKey(a.kind, a.op), views.AdminAgent{Name: a.name, Role: a.role, Service: serviceName(provider, a.kind), Model: models[provider+"/"+a.kind], Status: views.AgentIdle})
 	}
 	other := func(provider, kind, op, model string) *views.AdminAgent {
 		return add(agentKey(kind, op), views.AdminAgent{Name: op, Role: "Calls no agent above claims", Service: serviceName(provider, kind), Model: model, Status: views.AgentIdle})
@@ -200,7 +207,7 @@ func agentRows(used []store.AgentUsage, states []store.AgentState, models map[st
 }
 
 // addService notes on an agent another service and model it was seen
-// using, when a story picked other than the default.
+// using, when a story used other than the default.
 func addService(a *views.AdminAgent, provider, kind, model string) {
 	if svc := serviceName(provider, kind); !containsItem(a.Service, svc) {
 		a.Service += " + " + svc
@@ -239,6 +246,10 @@ func serviceName(provider, kind string) string {
 		return "Muse Image"
 	case usage.Meta + "/" + usage.Segment:
 		return "SAM"
+	case usage.OpenAI + "/" + usage.Chat:
+		return "OpenAI"
+	case usage.OpenRouter + "/" + usage.Chat:
+		return "OpenRouter"
 	case usage.Gemini + "/" + usage.Chat:
 		return "Gemini"
 	case usage.Gemini + "/" + usage.Image:

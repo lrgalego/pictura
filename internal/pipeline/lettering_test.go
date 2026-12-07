@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"math"
@@ -434,5 +435,109 @@ func TestLetteringPromptCarriesTheScript(t *testing.T) {
 	got := fakePanelsFromScript(after(p, "SCRIPT FOR THIS PAGE"))
 	if got[0].Caption != "Dawn." || got[0].Text != `Say "hi"` || got[0].Speaker != "Mara" {
 		t.Fatalf("fake parse: %+v", got)
+	}
+}
+
+// asked is a reader that notes what it was asked and answers through fn.
+type asked struct {
+	prompts []string
+	schemas []map[string]any
+	fn      func(ctx context.Context, system, user string, images []Image, name string, schema map[string]any, out any) error
+}
+
+func (a *asked) ChatJSON(ctx context.Context, system, user string, images []Image, name string, schema map[string]any, out any) error {
+	a.prompts, a.schemas = append(a.prompts, user), append(a.schemas, schema)
+	return a.fn(ctx, system, user, images, name, schema, out)
+}
+
+func TestReadPageWithItsReaders(t *testing.T) {
+	f := &Fake{}
+	ctx := context.Background()
+	chars := []*store.Character{{Name: "Mara"}, {Name: "Pip"}}
+	page := &store.Page{Number: 2, Panels: []store.Panel{
+		{Number: 1, Caption: "Night falls on the harbour.", Dialogue: []store.Line{{Character: "Mara", Text: "Is somebody up here?"}}},
+		{Number: 2, Dialogue: []store.Line{{Character: "Pip", Text: "Please don't scream."}}},
+	}}
+	art, err := f.EditImage(ctx, PagePrompt(&store.Story{Style: "comic"}, chars, nil, page, ""), nil, PageSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, _ := image.DecodeConfig(bytes.NewReader(art))
+	want, err := ReadPage(ctx, f, chars, page, art)
+	if err != nil || len(want) != 3 {
+		t.Fatalf("the plain reading: %+v %v", want, err)
+	}
+	same := func(what string, got []LetterLine) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s: %d lines, want %d", what, len(got), len(want))
+		}
+		for i := range got {
+			if got[i].Text != want[i].Text || got[i].Speaker != want[i].Speaker || got[i].Box != want[i].Box || !got[i].Exact {
+				t.Errorf("%s: line %d is %+v, want %+v", what, i, got[i], want[i])
+			}
+		}
+	}
+	down := &asked{fn: func(context.Context, string, string, []Image, string, map[string]any, any) error {
+		return errors.New("openai: down")
+	}}
+	plain := &asked{fn: f.ChatJSON}
+	// A reader that answers in the image's pixels, as Claude Haiku does.
+	pixels := &asked{fn: func(ctx context.Context, system, user string, images []Image, name string, schema map[string]any, out any) error {
+		if err := f.ChatJSON(ctx, system, user, images, name, schema, out); err != nil {
+			return err
+		}
+		lines := out.(*struct {
+			Lines []sparkLine `json:"lines"`
+		}).Lines
+		for _, l := range lines {
+			for i, w := range l.Words {
+				l.Words[i].X1, l.Words[i].X2 = w.X1*cfg.Width/1000, w.X2*cfg.Width/1000
+				l.Words[i].Y1, l.Words[i].Y2 = w.Y1*cfg.Height/1000, w.Y2*cfg.Height/1000
+			}
+		}
+		return nil
+	}}
+
+	// The first reader answers: the second is never asked.
+	got, err := ReadPageWith(ctx, f, []Letterer{{Chat: plain}, {Chat: pixels, Pixels: true}}, chars, page, art)
+	if err != nil || len(plain.prompts) != 1 || len(pixels.prompts) != 0 {
+		t.Fatalf("first reader: %v, asked %d and %d times", err, len(plain.prompts), len(pixels.prompts))
+	}
+	same("first reader", got)
+	if !strings.Contains(plain.prompts[0], "normalized to 0..1000") || strings.Contains(plain.prompts[0], "pixels") {
+		t.Errorf("the plain prompt asks for the 0..1000 scale:\n%s", plain.prompts[0])
+	}
+
+	// The first reader is down: the second reads, asked for pixels and told
+	// the image's size, and its boxes land where the plain reading's do.
+	got, err = ReadPageWith(ctx, f, []Letterer{{Chat: down}, {Chat: pixels, Pixels: true}}, chars, page, art)
+	if err != nil || len(down.prompts) != 1 || len(pixels.prompts) != 1 {
+		t.Fatalf("second reader: %v, asked %d and %d times", err, len(down.prompts), len(pixels.prompts))
+	}
+	same("pixel reader", got)
+	p := pixels.prompts[0]
+	if strings.Contains(p, "0..1000") || !strings.Contains(p, "bounding box in pixels of the image") ||
+		!strings.Contains(p, fmt.Sprintf("the image is %d pixels wide and %d pixels tall", cfg.Width, cfg.Height)) {
+		t.Errorf("the pixel prompt:\n%s", p)
+	}
+	if desc, _ := json.Marshal(pixels.schemas[0]); !bytes.Contains(desc, []byte("Left edge, in pixels of the image")) || bytes.Contains(desc, []byte("0..1000")) {
+		t.Errorf("the pixel schema: %s", desc)
+	}
+
+	// Every reader fails: the error names them all.
+	_, err = ReadPageWith(ctx, f, []Letterer{{Chat: down}, {Chat: &asked{fn: func(context.Context, string, string, []Image, string, map[string]any, any) error {
+		return errors.New("openrouter: down too")
+	}}}}, chars, page, art)
+	if err == nil || !strings.Contains(err.Error(), "openrouter: down too") || !strings.Contains(err.Error(), "openai: down") {
+		t.Fatalf("all readers down: %v", err)
+	}
+
+	// A cancelled job asks no one else.
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	before := len(pixels.prompts)
+	if _, err := ReadPageWith(cctx, f, []Letterer{{Chat: down}, {Chat: pixels, Pixels: true}}, chars, page, art); err == nil || len(pixels.prompts) != before {
+		t.Fatalf("cancelled: %v, the second reader was asked %d more times", err, len(pixels.prompts)-before)
 	}
 }

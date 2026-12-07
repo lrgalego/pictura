@@ -10,6 +10,7 @@ import (
 
 	"github.com/lrgalego/pictura/internal/models"
 	"github.com/lrgalego/pictura/internal/pipeline"
+	"github.com/lrgalego/pictura/internal/store"
 	"github.com/lrgalego/pictura/web/views"
 )
 
@@ -181,4 +182,14 @@ func (c *sampleCache) get(r *http.Request, sp pipeline.Speaker, voice, tag, text
 	}
 	c.items[key] = speech
 	return speech, nil
+}
+
+// speaker is the voice a story uses, for previews.
+func (s *server) speaker(st *store.Story) pipeline.Speaker {
+	if s.router != nil {
+		if sp := s.router.Speaker(st); sp != nil {
+			return sp
+		}
+	}
+	return s.voice
 }

@@ -45,7 +45,7 @@ func TestWorldStep(t *testing.T) {
 	el := func(x *store.Element) string { return fmt.Sprintf("%s/world/%d", base, x.ID) }
 
 	resp, body := e.get(base + "/world")
-	if resp.StatusCode != http.StatusOK || !strings.Contains(body, ">Places<") || !strings.Contains(body, ">Props<") || !strings.Contains(body, "Concept art drawn by") || !strings.Contains(body, "Not drawn yet") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, ">Places<") || !strings.Contains(body, ">Props<") || !strings.Contains(body, "Not drawn yet") {
 		t.Fatalf("world page: %d", resp.StatusCode)
 	}
 	if _, body = e.get(base + "/world/panel"); !strings.Contains(body, `id="step-panel"`) {

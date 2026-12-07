@@ -18,7 +18,16 @@ META_API_KEY=op://pictura/meta-ai-api-dev/credential
 # user) supplies the voices and the per-word timings.
 ELEVENLABS_API_KEY=op://pictura/elevenlabs-api-dev/credential
 
-# Gemini: a second provider every story can pick per role — Gemini 4 for the
-# script and the storyboard, Nano Banana for the art, Gemini TTS for the
-# voices. Without it only Meta and ElevenLabs are on offer.
+# OpenAI reads the lettering off every drawn page (GPT-6 Luna). Without it
+# Muse Spark reads the pages, slower and for many times the price.
+OPENAI_API_KEY=op://pictura/openai-dev/credential
+
+# OpenRouter stands in when OpenAI fails to read a page twice: Claude Haiku
+# reads it, from hosts that do not keep what they are sent. Without it such a page
+# fails. One key serves development and production for now.
+OPENROUTER_API_KEY=op://pictura/openrouter-api/credential
+
+# Gemini: stories that picked a Gemini model for a role, back when each step
+# offered a choice, keep using it. Without the key they use Meta and
+# ElevenLabs like every other story.
 GEMINI_API_KEY=op://pictura/Gemini API/api-key

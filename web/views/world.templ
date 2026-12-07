@@ -16,7 +16,6 @@ type WorldView struct {
 	Working   bool       // anything is running: keep polling
 	Ready     bool       // every place and prop is drawn: storyboarding may start
 	PageCount int
-	Pick      ModelPick // who draws the concept art
 }
 
 func (v WorldView) kind(kind string) []*store.Element {
@@ -107,9 +106,6 @@ templ worldToolbar(v WorldView, bottom bool) {
 			}
 		}
 		<span class="toolbar__spacer"></span>
-		if !bottom {
-			@ModelPicker(v.Pick)
-		}
 		@components.DialogTrigger(components.DialogTriggerProps{URL: base(v.Story) + "/world/adjust", Button: components.ButtonProps{Variant: components.ButtonOutline, Disabled: v.Job.Active()}}) {
 			@components.IconPencil()
 			Adjust the world

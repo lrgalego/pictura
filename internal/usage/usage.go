@@ -12,12 +12,14 @@ import (
 const (
 	Meta       = "meta"
 	Gemini     = "gemini"
+	OpenAI     = "openai"
+	OpenRouter = "openrouter"
 	ElevenLabs = "elevenlabs"
 )
 
 // Kinds of call.
 const (
-	Chat    = "chat"    // a text model answer (Muse Spark)
+	Chat    = "chat"    // a text model answer (Muse Spark, GPT-6 Luna)
 	Image   = "image"   // a drawn image (Muse Image)
 	Segment = "segment" // finding things on an image (SAM)
 	Speech  = "speech"  // a voiced line (ElevenLabs, Gemini)
@@ -38,7 +40,7 @@ type Call struct {
 	Job     string // the job kind that made it, if any
 	OK      bool
 	Error   string
-	// Meta and Gemini report tokens per answer.
+	// Meta, Gemini and OpenAI report tokens per answer.
 	InputTokens     int
 	OutputTokens    int
 	ReasoningTokens int // part of OutputTokens

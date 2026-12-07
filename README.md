@@ -50,6 +50,15 @@ placeholder-art mode so the whole workflow can be exercised for free.
 
 Optional: `META_TEXT_MODEL` / `META_IMAGE_MODEL` override the model ids.
 
+The lettering on each drawn page is read by **OpenAI** (GPT-6 Luna at low
+reasoning, with OpenAI's prompt cache off, as a page is read once):
+`OPENAI_API_KEY`, resolved in development from `op://pictura/openai-dev` by
+`.env.dev.tpl`. Without it Muse Spark reads the pages. When OpenAI fails to
+read a page twice, Claude Haiku 5.5 on **OpenRouter** reads it (`OPENROUTER_API_KEY`,
+low reasoning, asked for its word boxes in pixels, only hosts that do not keep
+what they are sent); without that
+key the page fails.
+
 Voices come from **ElevenLabs** (Meta's Model API has speech-to-text but no
 speech synthesis): `ELEVENLABS_API_KEY`, resolved in development from
 `op://pictura/elevenlabs-api-dev` by `.env.dev.tpl` (a restricted key: text

@@ -27,10 +27,13 @@ type Runner struct {
 	// Voice speaks the read-aloud lines; New sets the offline tones.
 	Voice pipeline.Speaker
 	// Models, when set, hands each story the models it picked per role;
-	// without it every role uses the runner's AI and Voice. Reading the
-	// lettering, finding the balloons and planning the sounds always use
-	// the runner's AI.
+	// without it every role uses the runner's AI and Voice. Finding the
+	// balloons and planning the sounds always use the runner's AI.
 	Models *models.Router
+	// Letterers, when set, read the lettering off every drawn page: the
+	// first that answers, in order. The runner's AI still finds the
+	// balloons; without any, it reads too.
+	Letterers []pipeline.Letterer
 
 	st           *store.Store
 	ai           pipeline.AI
@@ -1227,7 +1230,7 @@ func (r *Runner) narratePage(ctx context.Context, story *store.Story, chars []*s
 		}
 		var lines []*store.PageLine
 		if p.ReadingImage != p.Image {
-			read, err := pipeline.ReadPage(ctx, r.ai, chars, p, png)
+			read, err := pipeline.ReadPageWith(ctx, r.ai, r.Letterers, chars, p, png)
 			if err != nil {
 				return err
 			}
