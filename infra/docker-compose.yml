@@ -51,7 +51,10 @@ services:
   cloudflared:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped
-    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    # --post-quantum: only post-quantum key agreement (X25519MLKEM768) to
+    # Cloudflare's edge, over QUIC, with no classical fallback. Without it
+    # cloudflared prefers the same hybrid but will still settle for P-256.
+    command: tunnel --no-autoupdate --post-quantum --config /etc/cloudflared/config.yml run
     volumes:
       - ./cloudflared:/etc/cloudflared:ro
     depends_on:
