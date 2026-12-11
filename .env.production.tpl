@@ -10,10 +10,6 @@
 # uses to detect that resolution happened. Example:
 #
 META_API_KEY=op://pictura/meta-ai-api/credential
-#
-# The registry read token (docker login for ghcr.io/lrgalego/pictura) resolves the
-# same way — create the item, then keep this line:
-SHIPYARD_REGISTRY_TOKEN=op://pictura/github-registry/token
 
 # Image storage. With these four set the app keeps every generated image in
 # a Cloudflare R2 bucket and serves it through short-lived signed URLs, so

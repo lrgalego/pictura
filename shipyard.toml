@@ -49,10 +49,9 @@ key = "op://pictura/pictura-deploy/private key"
 location    = "nbg1"
 server_type = "cx23"
 
-[registry]
-repo = "ghcr.io/lrgalego/pictura"
-auth = "token"
-user = "lrgalego"
+# No [registry]: `shipyard deploy` builds the image here and ships it to the
+# machine over ssh. Add a [registry] table (repo, auth, user) to push to a
+# registry instead.
 
 [ingress]
 provider  = "cloudflare"
