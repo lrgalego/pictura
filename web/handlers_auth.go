@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	htmxds "github.com/lrgalego/htmx-ds"
 	"github.com/lrgalego/htmx-ds/layout"
 	"golang.org/x/crypto/bcrypt"
 
@@ -84,6 +85,13 @@ func (s *server) signup(w http.ResponseWriter, r *http.Request) {
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	f := views.AuthForm{Username: strings.ToLower(field(r, "username")), Password: r.FormValue("password"), Next: field(r, "next")}
 	f.Errors = map[string]string{}
+	// Before the lookup and the bcrypt check, so a refused attempt costs
+	// nothing and tells nothing about the account. One attempt is spent for
+	// the caller's address and one for the username being tried.
+	if !s.loginIPLimiter.allow(clientIP(r)) || !s.loginUserLimiter.allow(f.Username) {
+		s.tooManyLogins(w, r, f)
+		return
+	}
 	u, err := s.st.UserByUsername(r.Context(), f.Username)
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(f.Password)) != nil {
 		f.Errors["password"] = "Wrong username or password."
@@ -101,6 +109,22 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusUnprocessableEntity)
+	render(w, r, views.Shell(s.shell(r, "Log in"), views.Login(f)))
+}
+
+// tooManyLogins answers a sign-in attempt past the limit: 429 with a
+// Retry-After, as the design system's error for an htmx request and as the
+// form with a message otherwise.
+func (s *server) tooManyLogins(w http.ResponseWriter, r *http.Request, f views.AuthForm) {
+	const msg = "Too many sign-in attempts. Wait a minute and try again."
+	w.Header().Set("Retry-After", "60")
+	if layout.IsFragment(r) {
+		htmxds.ErrorWith(w, http.StatusTooManyRequests, htmxds.Failure{Title: "Too many attempts", Message: msg, NoRetry: true})
+		return
+	}
+	f.Password = ""
+	f.Errors["password"] = msg
+	w.WriteHeader(http.StatusTooManyRequests)
 	render(w, r, views.Shell(s.shell(r, "Log in"), views.Login(f)))
 }
 

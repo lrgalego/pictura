@@ -63,6 +63,10 @@ type server struct {
 	gemini  *gemini.Client
 	eleven  *elevenlabs.Client
 	samples sampleCache
+	// POST /login is bounded per IP and per username: ten attempts at once,
+	// then one more every 12 seconds (IP) or 15 seconds (username).
+	loginIPLimiter   *loginLimiter
+	loginUserLimiter *loginLimiter
 }
 
 // Router wires the app.
@@ -71,6 +75,8 @@ func Router(d Deps) http.Handler {
 	if s.voice == nil {
 		s.voice = pipeline.FakeVoice{}
 	}
+	s.loginIPLimiter = newLoginLimiter(12*time.Second, 10)
+	s.loginUserLimiter = newLoginLimiter(15*time.Second, 10)
 	mux := http.NewServeMux()
 	// What htmxds.Mount would register, spelled out so the asset route can
 	// carry our cache policy (versioned URLs immutable, bare ones no-cache).
