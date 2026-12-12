@@ -1,7 +1,8 @@
 // Package openrouter is a small client for OpenRouter
 // (https://openrouter.ai/api/v1), which serves many makers' models from
 // whichever host has them: chat completions with structured output, which
-// Pictura uses as the stand-in reader when OpenAI cannot read a page.
+// Pictura uses as the stand-in when OpenAI cannot plan a storyboard or
+// read a page.
 package openrouter
 
 import (
@@ -41,7 +42,15 @@ type Client struct {
 	BaseURL string
 	Model   string
 	Effort  string // reasoning effort, or NoReasoning; empty leaves it to the model
-	HTTP    *http.Client
+	// Strict asks the host to hold the answer to the schema, sends the
+	// schema with its fields in the order the answer is to be written in
+	// (pipeline.OrderedSchema), and keeps to hosts that take every setting
+	// of the request.
+	Strict bool
+	// MaxTokens is the most a host may write, reasoning included; zero
+	// leaves it to the host, and some stop a long answer short.
+	MaxTokens int
+	HTTP      *http.Client
 	// Backoff is the wait before each retry; its length is how many
 	// retries a transient failure (rate limit, overload) gets.
 	Backoff []time.Duration
@@ -79,12 +88,13 @@ type imageURL struct {
 }
 
 type chatRequest struct {
-	Model          string            `json:"model"`
-	Messages       []message         `json:"messages"`
-	Reasoning      map[string]any    `json:"reasoning,omitempty"`
-	ResponseFormat map[string]any    `json:"response_format"`
-	Provider       map[string]string `json:"provider"`
-	Usage          map[string]bool   `json:"usage"`
+	Model          string          `json:"model"`
+	Messages       []message       `json:"messages"`
+	Reasoning      map[string]any  `json:"reasoning,omitempty"`
+	MaxTokens      int             `json:"max_tokens,omitempty"`
+	ResponseFormat map[string]any  `json:"response_format"`
+	Provider       map[string]any  `json:"provider"`
+	Usage          map[string]bool `json:"usage"`
 }
 
 type apiError struct {
@@ -128,6 +138,13 @@ func (c *Client) ChatJSON(ctx context.Context, system, user string, images []pip
 		}
 		turn = parts
 	}
+	var answer any = schema
+	// Only hosts that do not keep or train on what they are sent.
+	provider := map[string]any{"data_collection": "deny"}
+	if c.Strict {
+		answer = pipeline.OrderedSchema(schema)
+		provider["require_parameters"] = true
+	}
 	req := chatRequest{
 		Model: c.Model,
 		Messages: []message{
@@ -138,13 +155,13 @@ func (c *Client) ChatJSON(ctx context.Context, system, user string, images []pip
 			"type": "json_schema",
 			"json_schema": map[string]any{
 				"name":   schemaName,
-				"strict": false,
-				"schema": schema,
+				"strict": c.Strict,
+				"schema": answer,
 			},
 		},
-		// Only hosts that do not keep or train on what they are sent.
-		Provider: map[string]string{"data_collection": "deny"},
-		Usage:    map[string]bool{"include": true},
+		MaxTokens: c.MaxTokens,
+		Provider:  provider,
+		Usage:     map[string]bool{"include": true},
 	}
 	switch c.Effort {
 	case "":
@@ -176,6 +193,9 @@ func (c *Client) ChatJSON(ctx context.Context, system, user string, images []pip
 	}
 	if len(resp.Choices) == 0 {
 		return errors.New("openrouter: empty completion")
+	}
+	if resp.Choices[0].FinishReason == "length" {
+		return errors.New("openrouter: the answer was cut off at the host's length limit")
 	}
 	content := stripFence(resp.Choices[0].Message.Content)
 	if err := json.Unmarshal([]byte(content), out); err != nil {

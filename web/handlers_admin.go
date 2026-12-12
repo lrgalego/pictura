@@ -50,7 +50,6 @@ var agents = []agentInfo{
 	{usage.Meta, usage.Chat, "voices", "Voice caster", "Picks a voice for the narrator and each character"},
 	{usage.Meta, usage.Image, "sheet", "Character artist", "Draws the character sheets"},
 	{usage.Meta, usage.Chat, "pages", "Storyboard artist", "Plans the pages and panels"},
-	{usage.Meta, usage.Chat, "review", "Storyboard editor", "Checks the storyboard against the script"},
 	{usage.Meta, usage.Chat, "page", "Page reviser", "Revises one page of the storyboard"},
 	{usage.Meta, usage.Image, "page", "Page artist", "Draws the comic pages"},
 	{usage.Meta, usage.Chat, "lettering", "Letterer", "Reads the lettering off each drawn page"},

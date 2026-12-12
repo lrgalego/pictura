@@ -231,3 +231,44 @@ func TestChatJSONNetworkFailure(t *testing.T) {
 		t.Fatalf("recorded: %+v", *calls)
 	}
 }
+
+// A strict client asks the host to hold the answer to the schema, in the
+// schema's own order, keeps to hosts that take every setting, and says how
+// much may be written; an answer cut off at that length is no answer.
+func TestChatJSONStrict(t *testing.T) {
+	var raw []byte
+	reply := `{"choices":[{"message":{"content":"{\"lines\":[]}"},"finish_reason":"stop"}]}`
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ = io.ReadAll(r.Body)
+		_, _ = io.WriteString(w, reply)
+	}))
+	defer ts.Close()
+	c := New("sk-or-test")
+	c.BaseURL, c.Strict, c.MaxTokens = ts.URL, true, 60000
+	schema := map[string]any{"type": "object", "required": []string{"speakers", "dialogue"}, "additionalProperties": false, "properties": map[string]any{
+		"dialogue": map[string]any{"type": "array"}, "speakers": map[string]any{"type": "array"},
+	}}
+	var out lettering
+	if err := c.ChatJSON(context.Background(), "sys", "user", nil, "pages", schema, &out); err != nil {
+		t.Fatal(err)
+	}
+	body := string(raw)
+	for _, want := range []string{`"strict":true`, `"properties":{"speakers":{"type":"array"},"dialogue":{"type":"array"}}`, `"max_tokens":60000`, `"provider":{"data_collection":"deny","require_parameters":true}`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("strict request misses %s: %s", want, body)
+		}
+	}
+
+	c.Strict, c.MaxTokens = false, 0
+	if err := c.ChatJSON(context.Background(), "sys", "user", nil, "lettering", schema, &out); err != nil {
+		t.Fatal(err)
+	}
+	if body = string(raw); strings.Contains(body, "max_tokens") || strings.Contains(body, "require_parameters") || !strings.Contains(body, `"strict":false`) || !strings.Contains(body, `"provider":{"data_collection":"deny"}`) {
+		t.Fatalf("a page is read as before: %s", body)
+	}
+
+	reply = `{"choices":[{"message":{"content":"{\"lines\":[{\"text\":\"Hel"},"finish_reason":"length"}]}`
+	if err := c.ChatJSON(context.Background(), "sys", "user", nil, "pages", schema, &out); err == nil || !strings.Contains(err.Error(), "cut off") {
+		t.Fatalf("a cut-off answer: %v", err)
+	}
+}

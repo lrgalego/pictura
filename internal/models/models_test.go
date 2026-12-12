@@ -3,10 +3,13 @@ package models
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/lrgalego/pictura/internal/elevenlabs"
 	"github.com/lrgalego/pictura/internal/gemini"
 	"github.com/lrgalego/pictura/internal/meta"
+	"github.com/lrgalego/pictura/internal/openai"
+	"github.com/lrgalego/pictura/internal/openrouter"
 	"github.com/lrgalego/pictura/internal/pipeline"
 	"github.com/lrgalego/pictura/internal/store"
 )
@@ -145,5 +148,35 @@ func TestLookups(t *testing.T) {
 	}
 	if (&Router{}).Available(Model{Provider: "other"}) {
 		t.Error("an unknown provider is never available")
+	}
+}
+
+func TestPlanners(t *testing.T) {
+	if got := Planners(nil, nil); len(got) != 0 {
+		t.Fatalf("no keys, no planners: %+v", got)
+	}
+	first, standIn := openai.New("k"), openrouter.New("k")
+	first.Effort, standIn.Effort = "medium", openrouter.NoReasoning
+	got := Planners(first, standIn)
+	if len(got) != 2 {
+		t.Fatalf("planners: %+v", got)
+	}
+	luna, haiku := got[0].Chat.(*openai.Client), got[1].Chat.(*openrouter.Client)
+	if luna.Model != openai.DefaultModel || luna.Effort != "low" || !luna.Strict || luna.HTTP.Timeout != 4*time.Minute || got[0].Notes != "" {
+		t.Fatalf("GPT-6 Luna plans first, at low reasoning and held to the schema: %+v", luna)
+	}
+	if haiku.Model != openrouter.DefaultModel || haiku.Effort != "low" || !haiku.Strict || haiku.MaxTokens != 60000 || haiku.HTTP.Timeout != 6*time.Minute || got[1].Notes != pipeline.HaikuNotes {
+		t.Fatalf("Claude Haiku stands in, with its own notes and room to write: %+v", haiku)
+	}
+	// The page readers keep their own settings.
+	if first.Strict || first.Effort != "medium" || first.HTTP.Timeout != time.Minute || standIn.Strict || standIn.MaxTokens != 0 || standIn.Effort != openrouter.NoReasoning || standIn.HTTP.Timeout != time.Minute {
+		t.Fatalf("the clients handed in are left as they were: %+v %+v", first, standIn)
+	}
+	if only := Planners(first, nil); len(only) != 1 {
+		t.Fatalf("no stand-in without OpenRouter: %+v", only)
+	}
+	bare := &openai.Client{}
+	if p := Planners(bare, nil); p[0].Chat.(*openai.Client).HTTP.Timeout != 4*time.Minute {
+		t.Fatal("a client without an HTTP client gets one")
 	}
 }

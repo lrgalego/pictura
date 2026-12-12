@@ -188,25 +188,22 @@ func TestStoryboardKnowsTheWorld(t *testing.T) {
 	r := &recorder{}
 	st := story()
 	world := []*store.Element{farmhouse(), pie()}
-	if _, err := Breakdown(ctx, r, st, []*store.Character{mara()}, world); err != nil {
+	if _, err := Breakdown(ctx, by(r), st, []*store.Character{mara()}, world); err != nil {
 		t.Fatal(err)
 	}
 	for _, u := range r.users {
 		if !strings.Contains(u, "PLACES AND PROPS (designed already; name them exactly like this):\n- the farmhouse kitchen (place)") {
-			t.Fatalf("the planner and the editor both see the world:\n%s", u)
+			t.Fatalf("the planner sees the world:\n%s", u)
 		}
 	}
-	if !strings.Contains(r.system, "listed place or prop") {
-		t.Fatal("the editor checks the names")
-	}
 	pages := []*store.Page{{Number: 1, Panels: []store.Panel{{Number: 1, Description: "d", Props: []string{"Grandma's apple pie"}}}}}
-	if _, err := AdjustBreakdown(ctx, r, st, nil, world, pages, "f"); err != nil || !strings.Contains(r.user, "PLACES AND PROPS") || !strings.Contains(r.user, "props: Grandma's apple pie") {
+	if _, err := AdjustBreakdown(ctx, by(r), st, nil, world, pages, "f"); err != nil || !strings.Contains(r.user, "PLACES AND PROPS") || !strings.Contains(r.user, "props: Grandma's apple pie") {
 		t.Fatalf("adjust breakdown:\n%s", r.user)
 	}
-	if _, err := AdjustPage(ctx, r, st, nil, world, pages[0], "f"); err != nil || !strings.Contains(r.user, "PLACES AND PROPS") {
+	if _, err := AdjustPage(ctx, by(r), st, nil, world, pages[0], "f"); err != nil || !strings.Contains(r.user, "PLACES AND PROPS") {
 		t.Fatalf("adjust page:\n%s", r.user)
 	}
-	if _, err := Breakdown(ctx, r, st, nil, nil); err != nil || strings.Contains(r.user, "PLACES AND PROPS") {
+	if _, err := Breakdown(ctx, by(r), st, nil, nil); err != nil || strings.Contains(r.user, "PLACES AND PROPS") {
 		t.Fatal("no world, no list")
 	}
 }

@@ -5,7 +5,6 @@ package pipeline
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -109,6 +108,12 @@ func integer(desc string) map[string]any {
 }
 func arr(items map[string]any) map[string]any { return map[string]any{"type": "array", "items": items} }
 
+// most caps an array: a host that enforces the schema cannot write more.
+func most(n int, a map[string]any) map[string]any {
+	a["maxItems"] = n
+	return a
+}
+
 var characterSchema = obj(map[string]any{
 	"name":        str("The character's name as used in the script"),
 	"role":        str("Narrative role, e.g. protagonist, antagonist, sidekick, mentor"),
@@ -135,34 +140,34 @@ var lineSchema = obj(map[string]any{
 	"text":      str("The line as the script has it, trimmed to bubble length — never reworded into something the character did not say"),
 }, "character", "text")
 
+// A host that enforces the schema has the model write the fields in the
+// order they are required in (OrderedSchema), so a panel settles where it
+// is and who speaks before its picture and its balloons. speakers is only
+// that plan: nothing stores it.
 var panelSchema = obj(map[string]any{
 	"number":      integer("1-based panel number within the page"),
 	"shot":        str("Camera: wide, medium, close-up, extreme close-up, over-the-shoulder, bird's-eye, low angle"),
 	"setting":     str("Where this panel happens, as a place name reused word for word by every panel in that place (e.g. 'the stone chamber' then 'the gameshow studio'), so the art never drifts back to an earlier location; light and mood go in the description"),
 	"staging":     str("The standing arrangement in this place that every panel keeps: vehicles, seats, sides and who is in each, in a fixed order (e.g. 'three coaster carts in a row on one track, front to back: Ash, Emmy, Prince, each locked in by a lap bar'). Written once when the arrangement is set up, then repeated word for word until the script changes it — a close-up keeps it too. Empty when nobody holds a place"),
+	"speakers":    most(2, map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Who speaks in this panel: one or two names, never three; empty for a silent panel. Decided before the dialogue is written: every balloon in dialogue belongs to one of them, and a line from anyone else goes to the next panel"}),
 	"description": str("The one moment drawn: who is where in the frame (left to right, in the order they speak), action, expressions, composition — concrete and visual"),
 	"characters":  arr(str("Cast names of characters visible in the panel, nobody else")),
 	"props":       arr(str("Listed props visible in the panel, by their listed names; empty when none is in the frame or no props are listed")),
-	"dialogue":    arr(lineSchema),
+	"dialogue":    most(3, arr(lineSchema)),
 	"caption":     str("Narration caption box text, or empty string"),
 	"sfx":         str("Sound-effect lettering drawn into the art (e.g. 'SLAM!'), or empty string"),
-}, "number", "shot", "setting", "staging", "description", "characters", "props", "dialogue", "caption", "sfx")
+}, "number", "shot", "setting", "staging", "speakers", "description", "characters", "props", "dialogue", "caption", "sfx")
 
 var pageSchema = obj(map[string]any{
 	"number":  integer("1-based page number"),
 	"title":   str("A short title for the page"),
 	"summary": str("One sentence: what this page accomplishes in the story"),
-	"panels":  arr(panelSchema),
+	"panels":  most(6, arr(panelSchema)),
 }, "number", "title", "summary", "panels")
 
 var pagesSchema = obj(map[string]any{
 	"pages": arr(pageSchema),
 }, "pages")
-
-var reviewSchema = obj(map[string]any{
-	"problems": arr(str("One rule the draft breaks, with its page and panel, e.g. 'p5 panel 4: Ash asks \"Who are you two?\" before the hosts appear'")),
-	"pages":    arr(pageSchema),
-}, "problems", "pages")
 
 var singlePageSchema = obj(map[string]any{
 	"page": pageSchema,
@@ -252,22 +257,27 @@ func AdjustCharacter(ctx context.Context, ai AI, story *store.Story, c *store.Ch
 	return &out.Characters[0], nil
 }
 
+// breakdownPersona is the storyboard prompt. It was tuned on GPT-6 Luna at
+// low reasoning until one pass kept the script without an editor checking
+// it after: the closing list of limits and the rule that a third voice
+// opens a new panel took crowded panels from one a story to nearly none.
 const breakdownPersona = `You are a comic book writer and storyboard artist adapting a script into comic pages that a reader can follow without ever seeing the script.
 
 Reading the script:
-- Work out who says every line before you plan anything. Scripts often run several quoted lines in a row without naming the speaker: they usually belong to the last character who spoke or acted, until another character is named — but let the content decide when it clearly continues someone else (a host still listing prizes, an answer to a question). A character quoting or imitating someone else is still the one speaking.
+- Work out who says every line before you plan anything. Scripts often run several quoted lines in a row without naming the speaker: they usually belong to the last character who spoke or acted, until another character is named — but let the content decide when it clearly continues someone else (a host still listing prizes, an answer to a question). A line tagged after the quote ("…," said Felix) is finished: an untagged line in the next paragraph is usually someone answering him, not Felix again. A character quoting or imitating someone else is still the one speaking.
 - A voice that is not in the cast (an announcer, a voice from the dark, a screen) is its own speaker with a short descriptive name. Never give its lines to a cast member or to the narrator. When the script keeps a speaker hidden until a reveal, keep the mystery: name them as the script describes them ("Loud Voice") until they are revealed. A speaker who is heard but not seen in a panel is simply left out of that panel's characters.
 
 Fidelity:
-- Keep every line of dialogue that matters to the story, in the order it is spoken, with its real speaker, each exactly once: walk the script from top to bottom and never move a line earlier, repeat it or skip back. Trim only lines too long for a bubble, and only their filler: keep the script's own words, names and details (a place, a sum, the thing a joke is about) and the meaning, jokes and punchlines; a line that fits a bubble is kept as written. Never invent dialogue the script does not have.
-- A run of short lines from one speaker that makes one thought is one balloon ("Sure. We have time."), not three.
+- Keep every quoted line of the script, one-word reactions included ("Same.", "Oh no."), in the order it is spoken, with its real speaker, each exactly once: walk the script from top to bottom and never move a line earlier, repeat it or skip back. Trim only lines too long for a bubble, and only their filler: keep the script's own words, names and details (a place, a sum, the thing a joke is about) and the meaning, jokes and punchlines; a line that fits a bubble is kept as written. Never invent dialogue the script does not have.
+- A run of short lines from one speaker that makes one thought is one balloon ("Sure. We have time."), not three. Lines from two speakers never share a balloon.
+- A balloon holds a sentence or two, about 25 words at most. A longer speech is split where it breathes, into two balloons of the same speaker or across two panels, with every word that matters kept.
 - Keep every plot beat, setup and payoff (a promise, a secret, a threat) — a reader must be able to retell the story from the pages alone.
 - Sound effects (SLAM!, BOOM!, sirens, a laugh track) go in sfx, not in dialogue or captions. Captions carry the script's own narration, condensed, only where the art cannot show it (time, place, a transition, "To be continued..."); never add narration the script does not have.
 
 Panels:
-- One panel is one moment. Never more than three balloons or two speakers in a panel; a longer exchange takes more panels.
+- One panel is one moment, with at most two speakers and three balloons. Write a panel's dialogue line by line in script order; when the next line belongs to a third speaker, or would be a fourth balloon, that line opens a new panel — even a one-word reaction. Three people who each say one short line are two panels, not one ("Ready?" "Ready." in the first, "Not ready!" alone in the next); so is a question two people answer. A group scene runs over several panels this way: two voices trade lines in one, the third reacts in the next (a close-up, or shared with whoever answers), and so on. Never squeeze a third voice into a panel to save one.
 - Causes come before reactions: show the thing a character reacts to in the same panel or an earlier one — a character who makes an entrance is drawn arriving before anyone answers them. A turning point (a door slamming, a room transforming, a reveal) gets a panel of its own before the reactions.
-- Silent actions that carry the story (everyone laughs, everyone turns to look at someone, a character looks away) are drawn in the description of the panel where they happen.
+- Silent actions that carry the story (everyone laughs, everyone turns to look at someone, a character looks away) are drawn in the description of the panel where they happen. A panel without dialogue is for a beat the story turns on (an arrival, a blow landing, a transformation, a reveal); smaller actions (a gulp, a grip on the rail, a glance ahead) ride in the description of the panel beside them instead of taking a panel each.
 - Frame what the moment needs and vary the camera: an establishing wide shot whenever the setting is new or changes, close-ups for emotion, medium shots for conversation.
 - characters lists exactly the cast members the description puts in the frame — if the description shows the whole group, list all of them; a close-up holds one or two.
 - When places and props are listed, they are designed already and drawn from their concept art: a panel set in a listed place names it in setting exactly as listed, and props lists every listed prop in the frame by its listed name. Describe them as listed (where the doors and windows are, what is inside and what is outside), never against their design. A place or prop not listed is named with the script's words as usual.
@@ -275,103 +285,20 @@ Panels:
 - Keep the blocking. When characters hold places for a while — seated in vehicles, around a table, on two sides of a fight — decide the arrangement the first time it appears (who sits where, front to back or left to right, who is next to whom, which vehicle is whose), following every hint the script gives ("separate carts", "from the next track"), and write it in staging; every later panel there repeats it word for word and is drawn to match it. When someone or something joins or leaves (another vehicle rolls in beside them, a character is carried off), rewrite the staging once to the new arrangement — rivals and their vehicles included, whoever left dropped — and repeat that from then on. Characters held in place (strapped in, locked in, caged, tied up) stay held until the script frees them: nobody stands up or walks around. Vehicles and props the script has not brought in are not there.
 
 Scene changes:
-- When the script moves the characters to a new place (a scene heading, "they continued toward…", "eventually they reached…"), show the move: end the old scene on its last beat, then open the new one with a wide establishing panel of the place as they arrive in it, before anything happens there. The reader must see how they got from one place to the next — never cut from a picnic straight into the middle of a ride.
+- When the script moves the characters to a new place (through a door, a curtain or a tunnel into another room counts, even inside the same building; so does a scene heading, "they continued toward…", "eventually they reached…"), show the move: end the old scene on its last beat, then open the new one with a wide establishing panel of the place as they arrive in it, before anything happens there. The reader must see how they got from one place to the next — never cut from a picnic straight into the middle of a ride.
 - What happens to the characters at a turning point (they are grabbed, locked in, transformed) is drawn in a panel, not told in a caption.
 
 Pages:
 - A page holds 3 to 6 panels: about five for conversation, fewer and bigger when a moment needs room (a transformation, a reveal, the last page). End each page on a beat that makes the reader turn: a question, a reveal, a punchline.
-- Use as many pages as the story needs under these rules, within the range given: fuller pages over thin ones, but never cram a page to save one.
+- Use as many pages as the story needs under these rules, within the range given: fuller pages over thin ones, but never cram a page to save one. The range is a hard limit, and the last page reaches the script's last line: pace the whole story before you write page 1. When the count runs high, make conversation pages six panels and merge each speaker's runs of short lines into one balloon; never cut the ending, skip lines or go over the range to fit.
+
+Limits that hold for every panel as you write it:
+- two speakers at most;
+- three balloons at most;
+- about 25 words a balloon at most;
+- 3 to 6 panels a page, and a page count within the range given.
 
 Use only the given cast for characters on the page. Answer only with JSON matching the schema.`
-
-// Breakdown plans the pages of the book.
-func Breakdown(ctx context.Context, ai AI, story *store.Story, chars []*store.Character, world []*store.Element) ([]PageSpec, error) {
-	lo, hi := pageRange(story.Script)
-	user := fmt.Sprintf("Title: %s\nLogline: %s\nWorld: %s\nArt direction: %s\n\nCAST:\n%s%s\n\nThis script needs between %d and %d pages; pick the count the story needs within that range.\n\nSCRIPT:\n%s",
-		story.Title, story.Logline, story.World, StyleBySlug(story.Style).Direction, describeCast(chars), worldBlock(world), lo, hi, story.Script)
-	var out struct {
-		Pages []PageSpec `json:"pages"`
-	}
-	if err := ai.ChatJSON(ctx, breakdownPersona, user, nil, "pages", pagesSchema, &out); err != nil {
-		return nil, err
-	}
-	if len(out.Pages) == 0 {
-		return nil, fmt.Errorf("the model returned no pages")
-	}
-	renumber(out.Pages)
-	return reviewBreakdown(ctx, ai, story, chars, world, out.Pages), nil
-}
-
-const reviewerPersona = `You are the editor of a comic adaptation. A storyboard artist drafted the pages below from the script; you check the draft against the script, line by line, before anything is drawn, and fix it.
-
-Check every panel for:
-- a line given to the wrong speaker (runs of quoted lines usually belong to the last character who spoke or acted, unless the content clearly continues someone else; a character imitating someone is still the speaker; voices outside the cast keep their own descriptive name);
-- a line out of the script's order, repeated, or invented; a dropped line, joke, setup or payoff the story needs; a line cut down until it loses a name, a detail or the point of its joke;
-- a reaction drawn or spoken before its cause, or a character answered before they have been drawn arriving;
-- more than three balloons or two speakers in a panel, or two moments in one panel;
-- characters that do not match who the description puts in the frame;
-- a listed place or prop named differently from the list, missing from props while in the frame, or described against its design;
-- a setting that does not follow the place the script is in (one place name per place, reused word for word);
-- a scene change the reader cannot follow: a new place with no establishing panel of the arrival, or a setting named for where the characters are going rather than where they are (still on the ground but named as the ride in the sky);
-- blocking that drifts: staging missing once an arrangement is set up, reworded, not updated when someone or a vehicle joins or leaves, or contradicted by a description or the script (a character in another seat or vehicle, sharing a seat they do not share, standing while locked in), or vehicles and props the script has not brought in;
-- an action the story turns on told in a caption instead of drawn;
-- sound effects in dialogue or captions, or narration the script does not have.
-
-These are not problems: lines and captions trimmed to bubble length, an off-panel speaker (a voice from the dark, someone heard from outside the frame), a narration detail the art already shows. Report only what would confuse a reader or break the art; if the draft is sound, return no problems.
-
-List each problem you find, then return the whole corrected storyboard: fix only what is wrong and keep everything else exactly as drafted, the same pages unless a fix needs a panel moved across a page turn. Answer only with JSON matching the schema.`
-
-// reviewBreakdown has an editor check the draft against the script and fix
-// what breaks the rules: a single planning pass still slips now and then on
-// a long script (a line moved, a reaction before its cause). The draft
-// stands if the review fails or finds nothing.
-func reviewBreakdown(ctx context.Context, ai AI, story *store.Story, chars []*store.Character, world []*store.Element, draft []PageSpec) []PageSpec {
-	plan, _ := json.Marshal(draft)
-	user := fmt.Sprintf("CAST:\n%s%s\n\nSCRIPT:\n%s\n\nDRAFT STORYBOARD (JSON):\n%s", describeCast(chars), worldBlock(world), story.Script, plan)
-	var out struct {
-		Problems []string   `json:"problems"`
-		Pages    []PageSpec `json:"pages"`
-	}
-	if err := ai.ChatJSON(ctx, reviewerPersona, user, nil, "review", reviewSchema, &out); err != nil || len(out.Problems) == 0 || len(out.Pages) == 0 {
-		return draft
-	}
-	renumber(out.Pages)
-	return out.Pages
-}
-
-// AdjustBreakdown revises every page according to feedback.
-func AdjustBreakdown(ctx context.Context, ai AI, story *store.Story, chars []*store.Character, world []*store.Element, pages []*store.Page, feedback string) ([]PageSpec, error) {
-	user := fmt.Sprintf("Title: %s\nWorld: %s\nArt direction: %s\n\nCAST:\n%s%s\n\nCURRENT PAGES:\n%s\n\nWRITER'S FEEDBACK:\n%s\n\nReturn the full revised page list applying the feedback; keep pages the feedback does not touch as they are.\n\nSCRIPT (for reference):\n%s",
-		story.Title, story.World, StyleBySlug(story.Style).Direction, describeCast(chars), worldBlock(world), describePages(pages), feedback, story.Script)
-	var out struct {
-		Pages []PageSpec `json:"pages"`
-	}
-	if err := ai.ChatJSON(ctx, breakdownPersona, user, nil, "pages", pagesSchema, &out); err != nil {
-		return nil, err
-	}
-	if len(out.Pages) == 0 {
-		return nil, fmt.Errorf("the model returned no pages")
-	}
-	renumber(out.Pages)
-	return out.Pages, nil
-}
-
-// AdjustPage revises a single page according to feedback.
-func AdjustPage(ctx context.Context, ai AI, story *store.Story, chars []*store.Character, world []*store.Element, page *store.Page, feedback string) (*PageSpec, error) {
-	user := fmt.Sprintf("Title: %s\nWorld: %s\nArt direction: %s\n\nCAST:\n%s%s\n\nPAGE %d:\n%s\n\nWRITER'S FEEDBACK:\n%s\n\nReturn this one page revised per the feedback, same page number.",
-		story.Title, story.World, StyleBySlug(story.Style).Direction, describeCast(chars), worldBlock(world), page.Number, describePage(page), feedback)
-	var out struct {
-		Page PageSpec `json:"page"`
-	}
-	if err := ai.ChatJSON(ctx, breakdownPersona, user, nil, "page", singlePageSchema, &out); err != nil {
-		return nil, err
-	}
-	out.Page.Number = page.Number
-	for i := range out.Page.Panels {
-		out.Page.Panels[i].Number = i + 1
-	}
-	return &out.Page, nil
-}
 
 func renumber(pages []PageSpec) {
 	for i := range pages {

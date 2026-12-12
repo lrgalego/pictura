@@ -5,10 +5,14 @@ package models
 
 import (
 	"context"
+	"net/http"
+	"time"
 
 	"github.com/lrgalego/pictura/internal/elevenlabs"
 	"github.com/lrgalego/pictura/internal/gemini"
 	"github.com/lrgalego/pictura/internal/meta"
+	"github.com/lrgalego/pictura/internal/openai"
+	"github.com/lrgalego/pictura/internal/openrouter"
 	"github.com/lrgalego/pictura/internal/pipeline"
 	"github.com/lrgalego/pictura/internal/store"
 	"github.com/lrgalego/pictura/internal/usage"
@@ -225,4 +229,49 @@ func (s speaker) Speak(ctx context.Context, text, voiceID string) (*pipeline.Spe
 
 func (s speaker) Sound(ctx context.Context, prompt string, seconds float64) (*pipeline.Speech, error) {
 	return s.sounds.Sound(ctx, prompt, seconds)
+}
+
+// Planners are the models that plan the storyboard, in the order they are
+// asked, each set up the way it planned best on 14 scripts (seven short
+// stories, five heavy with dialogue, two it had never been tuned on).
+//
+// GPT-6 Luna at low reasoning plans first, straight from OpenAI and held
+// to the schema: a long story takes it about 50 seconds and 0.6 cents,
+// where Muse Spark with its editor took over four minutes and 20 cents.
+// One plan in six breaks a rule a program can count, which pipeline.
+// Breakdown puts right or asks for again. Higher reasoning planned no
+// better; with none it dropped two lines a story.
+//
+// Claude Haiku 5.5 stands in from OpenRouter when OpenAI fails, also at
+// low reasoning, with notes of its own: about two minutes and 2 cents for
+// a long story. Without reasoning it lost lines in every plan. Its hosts
+// stop a long answer short unless told how much they may write. Either
+// may be nil.
+func Planners(first *openai.Client, standIn *openrouter.Client) []pipeline.Planner {
+	var out []pipeline.Planner
+	if first != nil {
+		c := *first
+		c.Effort, c.Strict = "low", true
+		c.HTTP = patient(first.HTTP, 4*time.Minute)
+		out = append(out, pipeline.Planner{Chat: &c})
+	}
+	if standIn != nil {
+		c := *standIn
+		c.Effort, c.Strict, c.MaxTokens = "low", true, 60000
+		c.HTTP = patient(standIn.HTTP, 6*time.Minute)
+		out = append(out, pipeline.Planner{Chat: &c, Notes: pipeline.HaikuNotes})
+	}
+	return out
+}
+
+// patient is an HTTP client with room for a whole storyboard: the page
+// readers' clients give up after a minute, and a long plan takes two or
+// three.
+func patient(h *http.Client, timeout time.Duration) *http.Client {
+	c := http.Client{}
+	if h != nil {
+		c = *h
+	}
+	c.Timeout = timeout
+	return &c
 }

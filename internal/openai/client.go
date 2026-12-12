@@ -1,6 +1,7 @@
 // Package openai is a small client for the OpenAI API
 // (https://api.openai.com/v1): chat completions with structured output,
-// which Pictura uses to read the lettering off a drawn page.
+// which Pictura uses to plan the storyboard and to read the lettering off
+// a drawn page.
 package openai
 
 import (
@@ -37,7 +38,11 @@ type Client struct {
 	BaseURL string
 	Model   string
 	Effort  string // reasoning effort; empty leaves it to the model
-	HTTP    *http.Client
+	// Strict has OpenAI hold the answer to the schema, and sends the schema
+	// with its fields in the order the answer is to be written in
+	// (pipeline.OrderedSchema). The schema must then require every field.
+	Strict bool
+	HTTP   *http.Client
 	// Backoff is the wait before each retry; its length is how many
 	// retries a transient failure (rate limit, overload) gets.
 	Backoff []time.Duration
@@ -119,6 +124,10 @@ func (c *Client) ChatJSON(ctx context.Context, system, user string, images []pip
 		}
 		turn = parts
 	}
+	var answer any = schema
+	if c.Strict {
+		answer = pipeline.OrderedSchema(schema)
+	}
 	req := chatRequest{
 		Model: c.Model,
 		Messages: []message{
@@ -130,13 +139,14 @@ func (c *Client) ChatJSON(ctx context.Context, system, user string, images []pip
 			"type": "json_schema",
 			"json_schema": map[string]any{
 				"name":   schemaName,
-				"strict": false,
-				"schema": schema,
+				"strict": c.Strict,
+				"schema": answer,
 			},
 		},
 		// OpenAI writes every new prompt to its cache and bills that input
-		// a quarter more. A page is read once, so nothing would ever read
-		// it back: explicit mode with no breakpoint set writes nothing.
+		// a quarter more. A page is read once and a script planned once, so
+		// nothing would ever read it back: explicit mode with no breakpoint
+		// set writes nothing.
 		PromptCache: cacheOptions{Mode: "explicit"},
 	}
 	payload, err := json.Marshal(req)

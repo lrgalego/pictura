@@ -212,3 +212,27 @@ func TestChatJSONNetworkFailure(t *testing.T) {
 		t.Fatalf("recorded: %+v", *calls)
 	}
 }
+
+// A strict client has OpenAI hold the answer to the schema and sends it
+// with its fields in the order the answer is to be written in.
+func TestChatJSONStrictKeepsTheSchemaOrder(t *testing.T) {
+	var raw []byte
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ = io.ReadAll(r.Body)
+		_, _ = io.WriteString(w, answer)
+	}))
+	defer ts.Close()
+	c := New("sk-test")
+	c.BaseURL, c.Strict = ts.URL, true
+	schema := map[string]any{"type": "object", "required": []string{"speakers", "dialogue"}, "additionalProperties": false, "properties": map[string]any{
+		"dialogue": map[string]any{"type": "array"}, "speakers": map[string]any{"type": "array"},
+	}}
+	var out lettering
+	if err := c.ChatJSON(context.Background(), "sys", "user", nil, "pages", schema, &out); err != nil {
+		t.Fatal(err)
+	}
+	body := string(raw)
+	if !strings.Contains(body, `"strict":true`) || !strings.Contains(body, `"properties":{"speakers":{"type":"array"},"dialogue":{"type":"array"}}`) {
+		t.Fatalf("strict request: %s", body)
+	}
+}

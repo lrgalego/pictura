@@ -18,13 +18,15 @@ META_API_KEY=op://pictura/meta-ai-api-dev/credential
 # user) supplies the voices and the per-word timings.
 ELEVENLABS_API_KEY=op://pictura/elevenlabs-api-dev/credential
 
-# OpenAI reads the lettering off every drawn page (GPT-6 Luna). Without it
-# Muse Spark reads the pages, slower and for many times the price.
+# OpenAI plans the storyboard and reads the lettering off every drawn page
+# (GPT-6 Luna). Without it Muse Spark does both, slower and for many times
+# the price.
 OPENAI_API_KEY=op://pictura/openai-dev/credential
 
-# OpenRouter stands in when OpenAI fails to read a page twice: Claude Haiku
-# reads it, from hosts that do not keep what they are sent. Without it such a page
-# fails. One key serves development and production for now.
+# OpenRouter stands in when OpenAI fails twice to plan a storyboard or read
+# a page: Claude Haiku does it, from hosts that do not keep what they are
+# sent. Without it such a storyboard or page fails. One key serves
+# development and production for now.
 OPENROUTER_API_KEY=op://pictura/openrouter-api/credential
 
 # Gemini: stories that picked a Gemini model for a role, back when each step

@@ -34,6 +34,10 @@ type Runner struct {
 	// first that answers, in order. The runner's AI still finds the
 	// balloons; without any, it reads too.
 	Letterers []pipeline.Letterer
+	// Planners, when set, plan the storyboard and revise it: the first
+	// that answers, in order. Without any, the story's storyboard model
+	// plans it.
+	Planners []pipeline.Planner
 
 	st           *store.Store
 	ai           pipeline.AI
@@ -71,6 +75,14 @@ func (r *Runner) aiFor(story *store.Story, role string) pipeline.AI {
 		return ai
 	}
 	return r.ai
+}
+
+// planners are the models that plan a story's storyboard.
+func (r *Runner) planners(story *store.Story) []pipeline.Planner {
+	if len(r.Planners) > 0 {
+		return r.Planners
+	}
+	return []pipeline.Planner{{Chat: r.aiFor(story, models.Storyboard)}}
 }
 
 // speaker is the voice a story picked.
@@ -790,7 +802,7 @@ func (r *Runner) Breakdown(storyID int64) error {
 		if err != nil {
 			return err
 		}
-		specs, err := pipeline.Breakdown(ctx, r.aiFor(story, models.Storyboard), story, chars, world)
+		specs, err := pipeline.Breakdown(ctx, r.planners(story), story, chars, world)
 		if err != nil {
 			return err
 		}
@@ -825,7 +837,7 @@ func (r *Runner) AdjustPages(storyID int64, feedback string) error {
 		if err != nil {
 			return err
 		}
-		specs, err := pipeline.AdjustBreakdown(ctx, r.aiFor(story, models.Storyboard), story, chars, world, pages, feedback)
+		specs, err := pipeline.AdjustBreakdown(ctx, r.planners(story), story, chars, world, pages, feedback)
 		if err != nil {
 			return err
 		}
@@ -885,7 +897,7 @@ func (r *Runner) AdjustPage(storyID, pageID int64, feedback string) error {
 		if err != nil {
 			return err
 		}
-		spec, err := pipeline.AdjustPage(ctx, r.aiFor(story, models.Storyboard), story, chars, world, page, feedback)
+		spec, err := pipeline.AdjustPage(ctx, r.planners(story), story, chars, world, page, feedback)
 		if err != nil {
 			return err
 		}

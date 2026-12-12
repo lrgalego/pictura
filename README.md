@@ -1,15 +1,15 @@
 # Pictura
 
 Paste a script, get a comic. Pictura reads a story with **Muse Spark**
-(`muse-spark-1.3-contributor`), designs the cast, storyboards the pages and
-draws every page with **Muse Image** (`muse-image-1.0`), with the writer
-approving and adjusting each step.
+(`muse-spark-1.3-contributor`) and designs the cast, storyboards the pages
+with **GPT-6 Luna** and draws every page with **Muse Image**
+(`muse-image-1.0`), with the writer approving and adjusting each step.
 
 The workflow, one screen per step:
 
 1. **Script** — paste the story, pick a look (comic, manga, storybook, cartoon, noir, pixel art).
 2. **Characters** — every character gets an illustrator-ready description first, and a voice cast from their age and temperament (the narrator too); press play to hear any character say their line in any voice and pick another. Attach reference images (photos, sketches, outfits, props) to any character, upload a finished model sheet to use as-is, or reuse a character from another story; adjust the words, then draw the remaining sheets from the references. Afterwards adjust, redraw or edit any character.
-3. **Pages** — the script becomes pages of panels with shots, settings, dialogue, captions and sound effects, one moment per panel with every line given to its real speaker in script order; an editor pass then checks the draft against the script and fixes what slipped (a line out of order, a reaction before its cause). The page count follows the script's sentences and lines of dialogue, not its word count. Adjust one page or the whole plan.
+3. **Pages** — the script becomes pages of panels with shots, settings, dialogue, captions and sound effects, one moment per panel with every line given to its real speaker in script order; the plan is then checked here against what a program can count (the page count, the panels on a page, two speakers and three balloons a panel, every quoted line in a balloon) and asked for once more when it breaks a rule. The page count follows the script's sentences and lines of dialogue, not its word count. Adjust one page or the whole plan.
 4. **Comic** — pages are drawn with the character sheets as references so the cast stays on-model. Redraw any page with notes; download as PDF or a zip of PNGs.
 5. **Read to me** — the finished comic is read aloud page by page, every balloon in its speaker's voice and the captions by the narrator, while a highlighter follows each word on the drawn page (the balloon being read is spotlit; on phones the page zooms in to follow it). Tap a balloon to hear it again; pages turn by themselves.
 
@@ -50,14 +50,16 @@ placeholder-art mode so the whole workflow can be exercised for free.
 
 Optional: `META_TEXT_MODEL` / `META_IMAGE_MODEL` override the model ids.
 
-The lettering on each drawn page is read by **OpenAI** (GPT-6 Luna at low
-reasoning, with OpenAI's prompt cache off, as a page is read once):
-`OPENAI_API_KEY`, resolved in development from `op://pictura/openai-dev` by
-`.env.dev.tpl`. Without it Muse Spark reads the pages. When OpenAI fails to
-read a page twice, Claude Haiku 5.5 on **OpenRouter** reads it (`OPENROUTER_API_KEY`,
-low reasoning, asked for its word boxes in pixels, only hosts that do not keep
-what they are sent); without that
-key the page fails.
+The storyboard is planned and the lettering on each drawn page read by
+**OpenAI** (GPT-6 Luna at low reasoning, with OpenAI's prompt cache off, as a
+script is planned and a page read once): `OPENAI_API_KEY`, resolved in
+development from `op://pictura/openai-dev` by `.env.dev.tpl`. Without it Muse
+Spark does both. When OpenAI fails twice, Claude Haiku 5.5 on **OpenRouter**
+stands in (`OPENROUTER_API_KEY`, low reasoning, only hosts that do not keep
+what they are sent), asked in its own way: for a storyboard with a few notes
+closing the prompt, for a page for its word boxes in pixels. Without that key
+the storyboard or the page fails. A long story's storyboard takes Luna about
+50 seconds and 0.6 cents, Haiku about two minutes and 2 cents.
 
 Voices come from **ElevenLabs** (Meta's Model API has speech-to-text but no
 speech synthesis): `ELEVENLABS_API_KEY`, resolved in development from

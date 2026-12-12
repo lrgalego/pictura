@@ -2,13 +2,15 @@ package pipeline
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
 	"github.com/lrgalego/pictura/internal/store"
 )
+
+// by is a storyboard planned by one model, asked the usual way.
+func by(ai Chatter) []Planner { return []Planner{{Chat: ai}} }
 
 func story() *store.Story {
 	return &store.Story{ID: 1, Title: "The Lighthouse", Logline: "log", World: "a foggy harbour", Style: "storybook", Script: "MARA: Hello?\nPIP: Please don't scream."}
@@ -98,10 +100,21 @@ func TestStoryboardKeepsBlockingAndTransitions(t *testing.T) {
 			t.Fatalf("storyboard rules missing %q", want)
 		}
 	}
-	for _, want := range []string{"blocking that drifts", "a scene change the reader cannot follow", "told in a caption instead of drawn"} {
-		if !strings.Contains(reviewerPersona, want) {
-			t.Fatalf("editor checks missing %q", want)
+	// The limits that took the editor's place: a panel settles its speakers
+	// before its balloons, and the schema caps what a host can write.
+	if req := strings.Join(panelSchema["required"].([]string), ","); !strings.Contains(req, "staging,speakers,description") {
+		t.Fatalf("who speaks is settled after the place and before the picture: %s", req)
+	}
+	if props["speakers"].(map[string]any)["maxItems"] != 2 || props["dialogue"].(map[string]any)["maxItems"] != 3 || pageSchema["properties"].(map[string]any)["panels"].(map[string]any)["maxItems"] != 6 {
+		t.Fatal("two speakers and three balloons a panel, six panels a page")
+	}
+	for _, want := range []string{"that line opens a new panel", "Limits that hold for every panel as you write it:", "The range is a hard limit"} {
+		if !strings.Contains(breakdownPersona, want) {
+			t.Fatalf("storyboard limits missing %q", want)
 		}
+	}
+	if !strings.HasSuffix(breakdownPersona, personaEnd) {
+		t.Fatal("a planner's notes go before the prompt's closing line")
 	}
 }
 
@@ -209,20 +222,16 @@ func TestTextStepsBuildTheRightPrompts(t *testing.T) {
 		t.Fatalf("adjust one without references: %q", r.user)
 	}
 
-	pages, err := Breakdown(ctx, r, st, []*store.Character{mara()}, nil)
+	pages, err := Breakdown(ctx, by(r), st, []*store.Character{mara()}, nil)
 	if err != nil || len(pages) == 0 || pages[0].Number != 1 || pages[0].Panels[0].Number != 1 {
 		t.Fatalf("breakdown: %+v %v", pages, err)
 	}
-	n := len(r.schemas)
-	if n < 2 || r.schemas[n-2] != "pages" || !strings.Contains(r.users[n-2], "between 3 and 5 pages") || !strings.Contains(r.users[n-2], "CAST:") {
-		t.Fatalf("breakdown prompt: %q", r.users)
-	}
-	if r.schema != "review" || !strings.Contains(r.user, "SCRIPT:\nMARA: Hello?") || !strings.Contains(r.user, "DRAFT STORYBOARD (JSON):\n[{\"number\":1") {
-		t.Fatalf("the draft goes to the editor with the script: %q", r.user)
+	if r.schema != "pages" || r.system != breakdownPersona || !strings.Contains(r.user, "between 3 and 5 pages") || !strings.Contains(r.user, "CAST:") || !strings.Contains(r.user, "SCRIPT:\nMARA: Hello?") {
+		t.Fatalf("breakdown prompt: %q", r.user)
 	}
 
 	existing := []*store.Page{{Number: 1, Title: "One", Summary: "s", Panels: []store.Panel{{Number: 1, Shot: "wide", Description: "d", Caption: "c", Dialogue: []store.Line{{Character: "Mara", Text: "hi"}}}, {Number: 2, Shot: "close-up", Setting: "the attic", Description: "e", SFX: "BANG!"}}}}
-	pages, err = AdjustBreakdown(ctx, r, st, []*store.Character{mara()}, nil, existing, "make it longer")
+	pages, err = AdjustBreakdown(ctx, by(r), st, []*store.Character{mara()}, nil, existing, "make it longer")
 	if err != nil || len(pages) == 0 {
 		t.Fatalf("adjust breakdown: %v", err)
 	}
@@ -230,48 +239,12 @@ func TestTextStepsBuildTheRightPrompts(t *testing.T) {
 		t.Fatalf("adjust breakdown prompt: %q", r.user)
 	}
 
-	page, err := AdjustPage(ctx, r, st, []*store.Character{mara()}, nil, existing[0], "split panel 1")
+	page, err := AdjustPage(ctx, by(r), st, []*store.Character{mara()}, nil, existing[0], "split panel 1")
 	if err != nil || page.Number != 1 {
 		t.Fatalf("adjust page: %+v %v", page, err)
 	}
 	if r.schema != "page" || !strings.Contains(r.user, "PAGE 1:") || !strings.Contains(r.user, "split panel 1") {
 		t.Fatalf("adjust page prompt: %q", r.user)
-	}
-}
-
-// editor plans one page, then answers the review as told.
-type editor struct {
-	empty
-	problems []string
-	err      error
-}
-
-func (e editor) ChatJSON(ctx context.Context, system, user string, images []Image, schemaName string, schema map[string]any, out any) error {
-	var answer string
-	switch schemaName {
-	case "pages":
-		answer = `{"pages":[{"number":1,"title":"Draft","panels":[{"number":1,"shot":"wide","description":"d"}]}]}`
-	case "review":
-		if e.err != nil {
-			return e.err
-		}
-		problems, _ := json.Marshal(e.problems)
-		answer = `{"problems":` + string(problems) + `,"pages":[{"number":7,"title":"Fixed","panels":[{"number":3,"shot":"wide","description":"d"},{"number":9,"shot":"close-up","description":"r"}]}]}`
-	}
-	return json.Unmarshal([]byte(answer), out)
-}
-
-func TestBreakdownReview(t *testing.T) {
-	ctx := context.Background()
-	pages, err := Breakdown(ctx, editor{problems: []string{"p1 panel 1: reaction before its cause"}}, story(), nil, nil)
-	if err != nil || len(pages) != 1 || pages[0].Title != "Fixed" || pages[0].Number != 1 || pages[0].Panels[1].Number != 2 {
-		t.Fatalf("the editor's fixes replace the draft, renumbered: %+v %v", pages, err)
-	}
-	for _, e := range []editor{{}, {err: errors.New("boom")}} {
-		pages, err = Breakdown(ctx, e, story(), nil, nil)
-		if err != nil || len(pages) != 1 || pages[0].Title != "Draft" {
-			t.Fatalf("no problems found, or the review failed: the draft stands: %+v %v", pages, err)
-		}
 	}
 }
 
@@ -288,13 +261,13 @@ func TestTextStepsPropagateErrors(t *testing.T) {
 	if _, err := AdjustCharacter(ctx, r, st, mara(), "f", nil); err == nil {
 		t.Fatal("adjust one error")
 	}
-	if _, err := Breakdown(ctx, r, st, nil, nil); err == nil {
+	if _, err := Breakdown(ctx, by(r), st, nil, nil); err == nil {
 		t.Fatal("breakdown error")
 	}
-	if _, err := AdjustBreakdown(ctx, r, st, nil, nil, nil, "f"); err == nil {
+	if _, err := AdjustBreakdown(ctx, by(r), st, nil, nil, nil, "f"); err == nil {
 		t.Fatal("adjust breakdown error")
 	}
-	if _, err := AdjustPage(ctx, r, st, nil, nil, &store.Page{Number: 1}, "f"); err == nil {
+	if _, err := AdjustPage(ctx, by(r), st, nil, nil, &store.Page{Number: 1}, "f"); err == nil {
 		t.Fatal("adjust page error")
 	}
 }
@@ -327,10 +300,10 @@ func TestTextStepsRejectEmptyAnswers(t *testing.T) {
 	if _, err := AdjustCharacter(ctx, empty{}, st, mara(), "f", nil); err == nil || !strings.Contains(err.Error(), "no character") {
 		t.Fatalf("adjust one: %v", err)
 	}
-	if _, err := Breakdown(ctx, empty{}, st, nil, nil); err == nil || !strings.Contains(err.Error(), "no pages") {
+	if _, err := Breakdown(ctx, by(empty{}), st, nil, nil); err == nil || !strings.Contains(err.Error(), "no pages") {
 		t.Fatalf("breakdown: %v", err)
 	}
-	if _, err := AdjustBreakdown(ctx, empty{}, st, nil, nil, nil, "f"); err == nil || !strings.Contains(err.Error(), "no pages") {
+	if _, err := AdjustBreakdown(ctx, by(empty{}), st, nil, nil, nil, "f"); err == nil || !strings.Contains(err.Error(), "no pages") {
 		t.Fatalf("adjust breakdown: %v", err)
 	}
 }

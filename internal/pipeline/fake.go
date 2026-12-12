@@ -155,8 +155,6 @@ func (f *Fake) ChatJSON(ctx context.Context, system, user string, images []Image
 			}
 		}
 		v = map[string]any{"pages": pages}
-	case "review":
-		v = map[string]any{"problems": []string{}, "pages": []PageSpec{}} // the draft stands
 	case "world":
 		v = map[string]any{"elements": fakeWorld(user)}
 	case "voices":
