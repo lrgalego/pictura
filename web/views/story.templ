@@ -122,7 +122,7 @@ templ ScriptForm(f ScriptFormData) {
 		} else {
 			<p class="note">Changing the script sends it back to the editor: the cast is found again and the pages are re-planned. The look stays as it is.</p>
 		}
-		<form class="form script-form" method="post" action={ scriptAction(f) } onsubmit="this.elements.script_html.value = document.getElementById('script').innerHTML">
+		<form class="form script-form" method="post" action={ scriptAction(f) }>
 			if f.Error != "" {
 				@components.Alert(components.AlertProps{Variant: components.AlertDestructive, Title: "Not quite yet"}) {
 					{ f.Error }
@@ -135,7 +135,6 @@ templ ScriptForm(f ScriptFormData) {
 				<input type="hidden" name="script_html" value=""/>
 				@components.Editor(components.EditorProps{ID: "script", ContentHTML: f.ScriptHTML, Placeholder: "INT. LIGHTHOUSE. NIGHT.  Mara climbs the last step. Something whirs in the dark…", URL: draftURL(f)}) {
 					<span class="note" id="script-count" data-count={ strconv.Itoa(len(strings.Fields(f.Script))) }>{ plural(len(strings.Fields(f.Script)), "word", "words") + " so far. Around 30 is the minimum." }</span>
-					@scriptCounter()
 				}
 			}
 			<div class="form__actions">
@@ -881,20 +880,4 @@ templ refStripTarget(st *store.Story, refs []*store.Ref, busy bool, target strin
 			</div>
 		}
 	</div>
-}
-
-// scriptCounter keeps the editor footer's word count live while typing.
-templ scriptCounter() {
-	<script>
-		(function () {
-			var box = document.getElementById('script'), out = document.getElementById('script-count');
-			if (!box || !out) return;
-			var update = function () {
-				var n = (box.innerText || '').trim().split(/\s+/).filter(Boolean).length;
-				out.textContent = n + (n === 1 ? ' word' : ' words') + ' so far. Around 30 is the minimum.';
-			};
-			box.addEventListener('input', update);
-			update();
-		})();
-	</script>
 }

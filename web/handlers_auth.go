@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	htmxds "github.com/lrgalego/htmx-ds"
 	"github.com/lrgalego/htmx-ds/layout"
@@ -14,6 +15,21 @@ import (
 	"github.com/lrgalego/pictura/internal/blob"
 	"github.com/lrgalego/pictura/internal/store"
 	"github.com/lrgalego/pictura/web/views"
+)
+
+// dummyPasswordHash is compared on unknown usernames during login so response
+// timing does not reveal whether an account exists.
+var dummyPasswordHash = func() []byte {
+	h, err := bcrypt.GenerateFromPassword([]byte("pictura-dummy-password-timing-pad"), bcrypt.DefaultCost)
+	if err != nil {
+		panic(err)
+	}
+	return h
+}()
+
+const (
+	maxPasswordBytes = 72
+	maxDisplayRunes  = 80
 )
 
 func (s *server) home(w http.ResponseWriter, r *http.Request) {
@@ -26,7 +42,7 @@ func (s *server) loginPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, landing(u, ""), http.StatusSeeOther)
 		return
 	}
-	render(w, r, views.Shell(s.shell(r, "Log in"), views.Login(views.AuthForm{Next: r.URL.Query().Get("next")})))
+	render(w, r, views.Shell(s.shell(r, "Log in"), views.Login(views.AuthForm{Next: safeNext(r.URL.Query().Get("next"))})))
 }
 
 func (s *server) signupPage(w http.ResponseWriter, r *http.Request) {
@@ -39,21 +55,35 @@ func (s *server) signupPage(w http.ResponseWriter, r *http.Request) {
 
 var usernameRe = regexp.MustCompile(`^[a-z0-9_.-]{3,32}$`)
 
+func trimRunes(s string, max int) string {
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	return string([]rune(s)[:max])
+}
+
 func (s *server) signup(w http.ResponseWriter, r *http.Request) {
 	f := views.AuthForm{
 		Username:    strings.ToLower(field(r, "username")),
-		DisplayName: field(r, "display_name"),
+		DisplayName: trimRunes(field(r, "display_name"), maxDisplayRunes),
 		Password:    r.FormValue("password"),
 	}
 	f.Errors = map[string]string{}
+	if !s.signupIPLimiter.allow(clientIP(r)) {
+		s.tooManySignups(w, r, f)
+		return
+	}
 	if !usernameRe.MatchString(f.Username) {
 		f.Errors["username"] = "3 to 32 characters: lowercase letters, numbers, dots, dashes or underscores."
 	}
 	if f.DisplayName == "" {
 		f.DisplayName = f.Username
 	}
-	if len(f.Password) < 8 {
+	switch {
+	case len(f.Password) < 8:
 		f.Errors["password"] = "At least 8 characters."
+	case len(f.Password) > maxPasswordBytes:
+		f.Errors["password"] = "At most 72 bytes."
 	}
 	if len(f.Errors) == 0 {
 		hash, err := bcrypt.GenerateFromPassword([]byte(f.Password), bcrypt.DefaultCost)
@@ -82,8 +112,21 @@ func (s *server) signup(w http.ResponseWriter, r *http.Request) {
 	render(w, r, views.Shell(s.shell(r, "Create your account"), views.Signup(f)))
 }
 
+func (s *server) tooManySignups(w http.ResponseWriter, r *http.Request, f views.AuthForm) {
+	const msg = "Too many sign-up attempts. Wait a minute and try again."
+	w.Header().Set("Retry-After", "60")
+	if layout.IsFragment(r) {
+		htmxds.ErrorWith(w, http.StatusTooManyRequests, htmxds.Failure{Title: "Too many attempts", Message: msg, NoRetry: true})
+		return
+	}
+	f.Password = ""
+	f.Errors["username"] = msg
+	w.WriteHeader(http.StatusTooManyRequests)
+	render(w, r, views.Shell(s.shell(r, "Create your account"), views.Signup(f)))
+}
+
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
-	f := views.AuthForm{Username: strings.ToLower(field(r, "username")), Password: r.FormValue("password"), Next: field(r, "next")}
+	f := views.AuthForm{Username: strings.ToLower(field(r, "username")), Password: r.FormValue("password"), Next: safeNext(field(r, "next"))}
 	f.Errors = map[string]string{}
 	// Before the lookup and the bcrypt check, so a refused attempt costs
 	// nothing and tells nothing about the account. One attempt is spent for
@@ -93,7 +136,17 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.st.UserByUsername(r.Context(), f.Username)
-	if err != nil || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(f.Password)) != nil {
+	hash := dummyPasswordHash
+	if err == nil {
+		hash = []byte(u.PasswordHash)
+	}
+	pw := []byte(f.Password)
+	overlong := len(pw) > maxPasswordBytes
+	if overlong {
+		pw = pw[:maxPasswordBytes]
+	}
+	matchErr := bcrypt.CompareHashAndPassword(hash, pw)
+	if err != nil || overlong || matchErr != nil {
 		f.Errors["password"] = "Wrong username or password."
 	} else {
 		if err := s.setSession(w, r, u.ID); err != nil {
@@ -132,7 +185,15 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		_ = s.st.DeleteSession(r.Context(), c.Value)
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookie,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   secureRequest(r),
+		SameSite: http.SameSiteLaxMode,
+	})
 	redirect(w, r, "/")
 }
 

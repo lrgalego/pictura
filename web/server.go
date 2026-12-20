@@ -5,9 +5,11 @@ package web
 import (
 	"context"
 	"embed"
+	"errors"
 	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -65,8 +67,11 @@ type server struct {
 	samples sampleCache
 	// POST /login is bounded per IP and per username: ten attempts at once,
 	// then one more every 12 seconds (IP) or 15 seconds (username).
+	// POST /signup is bounded per IP to prevent bcrypt CPU DoS and DB flooding.
 	loginIPLimiter   *loginLimiter
 	loginUserLimiter *loginLimiter
+	signupIPLimiter  *loginLimiter
+	voiceLimiter     *loginLimiter
 }
 
 // Router wires the app.
@@ -77,6 +82,8 @@ func Router(d Deps) http.Handler {
 	}
 	s.loginIPLimiter = newLoginLimiter(12*time.Second, 10)
 	s.loginUserLimiter = newLoginLimiter(15*time.Second, 10)
+	s.signupIPLimiter = newLoginLimiter(time.Minute, 5)
+	s.voiceLimiter = newLoginLimiter(2*time.Second, 30)
 	mux := http.NewServeMux()
 	// What htmxds.Mount would register, spelled out so the asset route can
 	// carry our cache policy (versioned URLs immutable, bare ones no-cache).
@@ -200,7 +207,7 @@ func Router(d Deps) http.Handler {
 	mux.Handle("GET /media/{name}", auth(s.media))
 	mux.Handle("GET /media/t/{name}", auth(s.thumb))
 
-	return theme.Middleware(s.withUser(mux))
+	return securityHeaders(requireSameOrigin(limitBody(theme.Middleware(s.withUser(mux)))))
 }
 
 // staticFile serves one embedded file at a fixed path with its own type and
@@ -251,7 +258,7 @@ func (s *server) requireUser(next http.HandlerFunc) http.Handler {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
-			http.Redirect(w, r, "/login?next="+r.URL.Path, http.StatusSeeOther)
+			http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.Path), http.StatusSeeOther)
 		case !u.Enabled:
 			if layout.IsFragment(r) {
 				w.Header().Set("HX-Redirect", "/pending")
@@ -260,6 +267,7 @@ func (s *server) requireUser(next http.HandlerFunc) http.Handler {
 			}
 			http.Redirect(w, r, "/pending", http.StatusSeeOther)
 		default:
+			w.Header().Set("Cache-Control", "private, no-store")
 			next(w, r)
 		}
 	})
@@ -270,13 +278,17 @@ func landing(u *store.User, next string) string {
 	if !u.Enabled {
 		return "/pending"
 	}
-	if next == "" || !strings.HasPrefix(next, "/") || next == "/pending" {
+	next = safeNext(next)
+	if next == "" || next == "/pending" {
 		return "/stories"
 	}
 	return next
 }
 
 func (s *server) setSession(w http.ResponseWriter, r *http.Request, userID int64) error {
+	if old, err := r.Cookie(sessionCookie); err == nil && old.Value != "" {
+		_ = s.st.DeleteSession(r.Context(), old.Value)
+	}
 	token, err := s.st.CreateSession(r.Context(), userID, 30*24*time.Hour)
 	if err != nil {
 		return err
@@ -299,7 +311,7 @@ func (s *server) shell(r *http.Request, title string) views.ShellProps {
 	return views.ShellProps{
 		Title: title, User: userFrom(r.Context()), Fake: s.fake, Path: r.URL.Path,
 		CSS:     []string{versioned(assets.CSSPath), versioned("/static/app/app.css")},
-		Scripts: []string{versioned(assets.HTMXPath), versioned(assets.DSJSPath), versioned("/static/app/voice.js"), versioned("/static/app/pwa.js")},
+		Scripts: []string{versioned(assets.HTMXPath), versioned(assets.DSJSPath), versioned("/static/app/app.js"), versioned("/static/app/voice.js"), versioned("/static/app/pwa.js")},
 		Favicon: versioned("/static/app/favicon.svg"),
 	}
 }
@@ -323,6 +335,8 @@ func (s *server) notFound(w http.ResponseWriter, r *http.Request) {
 		htmxds.ErrorWith(w, http.StatusNotFound, htmxds.Failure{Title: "Not found", Message: "It isn't there any more. It may have been deleted in another tab."})
 		return
 	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.WriteHeader(http.StatusNotFound)
 	_ = views.Shell(s.shell(r, "Not found"), views.NotFound()).Render(r.Context(), w)
 }
@@ -333,8 +347,10 @@ func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		htmxds.ErrorWith(w, http.StatusInternalServerError, htmxds.Failure{Title: "Something broke", Message: "Pictura hit an error on its side. Try again in a moment."})
 		return
 	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.WriteHeader(http.StatusInternalServerError)
-	_ = views.Shell(s.shell(r, "Something broke"), views.ServerError(err.Error())).Render(r.Context(), w)
+	_ = views.Shell(s.shell(r, "Something broke"), views.ServerError("Pictura hit an error on its side. Try again in a moment.")).Render(r.Context(), w)
 }
 
 // redirect answers a 303, or an HX-Redirect for htmx requests so the
@@ -353,11 +369,20 @@ func toast(variant components.ToastVariant, title, desc string) templ.Component 
 }
 
 func errorToast(err error) templ.Component {
-	return toast(components.ToastDestructive, "That didn't work", err.Error())
+	msg := "Something went wrong on our side. Try again in a moment."
+	if errors.Is(err, jobs.ErrQueueFull) || errors.Is(err, errUnknownVoice) {
+		msg = err.Error()
+	} else if err != nil {
+		log.Printf("error toast: %v", err)
+	}
+	return toast(components.ToastDestructive, "That didn't work", msg)
 }
 
 func render(w http.ResponseWriter, r *http.Request, c templ.Component) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "private, no-store")
+	}
 	if err := c.Render(r.Context(), w); err != nil {
 		log.Printf("render %s: %v", r.URL.Path, err)
 	}

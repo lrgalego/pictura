@@ -4,9 +4,12 @@
 # The Meta API key is resolved from 1Password for the lifetime of the process
 # (see .env.dev.tpl); nothing is written to disk. With the service-account
 # token in .op-token (written by shipyard setup) this never prompts.
-OP_TOKEN = $(shell test -s .op-token && cat .op-token)
+# Read .op-token inside the shell recipe rather than expanding it via $(shell)
+# so the secret never appears on Make's command line or in /proc/*/cmdline.
 dev: generate
-	OP_SERVICE_ACCOUNT_TOKEN="$(OP_TOKEN)" op run --env-file=.env.dev.tpl -- $(GO) run ./cmd/server --host 0.0.0.0 --port $(PORT) --data ./data
+	@set -e; \
+	if [ -s .op-token ]; then export OP_SERVICE_ACCOUNT_TOKEN="$$(cat .op-token)"; fi; \
+	exec op run --env-file=.env.dev.tpl -- $(GO) run ./cmd/server --host 0.0.0.0 --port $(PORT) --data ./data
 
 # Same, but never touches the Meta API (placeholder art).
 dev-fake: generate

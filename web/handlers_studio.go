@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -81,7 +82,9 @@ func (s *server) retryPage(w http.ResponseWriter, r *http.Request) {
 	err := s.jobs.NarratePage(st.ID, p.ID)
 	if !layout.IsFragment(r) {
 		w.Header().Set("Content-Type", "application/json")
-		if err != nil {
+		if errors.Is(err, jobs.ErrQueueFull) {
+			w.WriteHeader(http.StatusTooManyRequests)
+		} else if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]bool{"started": err == nil})
@@ -222,13 +225,10 @@ func (s *server) adjustLine(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	dir := field(r, "direction")
+	dir := trimRunes(field(r, "direction"), maxNoteRunes)
 	if dir == "" {
 		layout.FragmentsStatus(w, r, http.StatusUnprocessableEntity, toast(components.ToastDestructive, "Say what to change", "Write a direction for the line, or pick one of the suggestions."))
 		return
-	}
-	if len(dir) > 500 {
-		dir = dir[:500]
 	}
 	if err := s.jobs.AdjustLine(st.ID, l.ID, dir); err != nil {
 		s.answerStudio(w, r, st, p, errorToast(err))

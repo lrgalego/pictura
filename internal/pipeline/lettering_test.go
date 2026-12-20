@@ -3,9 +3,11 @@ package pipeline
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/png"
 	"math"
@@ -539,5 +541,23 @@ func TestReadPageWithItsReaders(t *testing.T) {
 	before := len(pixels.prompts)
 	if _, err := ReadPageWith(cctx, f, []Letterer{{Chat: down}, {Chat: pixels, Pixels: true}}, chars, page, art); err == nil || len(pixels.prompts) != before {
 		t.Fatalf("cancelled: %v, the second reader was asked %d more times", err, len(pixels.prompts)-before)
+	}
+
+	// Oversized image headers are rejected before decoding pixels.
+	var bomb bytes.Buffer
+	bomb.Write([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'})
+	ihdr := []byte{0, 0, 0x4e, 0x20, 0, 0, 0x4e, 0x20, 8, 2, 0, 0, 0}
+	bomb.Write(ihdr)
+	crc := crc32.NewIEEE()
+	_, _ = crc.Write([]byte("IHDR"))
+	_, _ = crc.Write(ihdr)
+	var cb [4]byte
+	binary.BigEndian.PutUint32(cb[:], crc.Sum32())
+	bomb.Write(cb[:])
+	if _, err := ReadPageWith(ctx, f, nil, chars, page, bomb.Bytes()); err == nil || !strings.Contains(err.Error(), "exceed limit") {
+		t.Fatalf("ReadPageWith bomb: %v", err)
+	}
+	if _, err := Remeasure(ctx, f, bomb.Bytes(), want); err == nil || !strings.Contains(err.Error(), "exceed limit") {
+		t.Fatalf("Remeasure bomb: %v", err)
 	}
 }

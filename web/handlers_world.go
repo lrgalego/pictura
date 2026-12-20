@@ -118,7 +118,7 @@ func (s *server) worldAdjust(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	fb := field(r, "feedback")
+	fb := trimRunes(field(r, "feedback"), maxFeedbackRunes)
 	if fb == "" {
 		layout.FragmentsStatus(w, r, http.StatusUnprocessableEntity, views.FeedbackField("", "", "Say what should change.", true))
 		return
@@ -226,7 +226,7 @@ func (s *server) elementAdjust(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	fb := field(r, "feedback")
+	fb := trimRunes(field(r, "feedback"), maxFeedbackRunes)
 	if fb == "" {
 		layout.FragmentsStatus(w, r, http.StatusUnprocessableEntity, views.FeedbackField("", "", "Say what should change.", true))
 		return
@@ -259,7 +259,12 @@ func (s *server) elementEdit(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	f := jobs.ElementFields{Name: field(r, "name"), Visual: field(r, "visual"), Layout: field(r, "layout"), Redraw: r.FormValue("redraw") != ""}
+	f := jobs.ElementFields{
+		Name:   trimRunes(field(r, "name"), maxNameRunes),
+		Visual: trimRunes(field(r, "visual"), maxFieldRunes),
+		Layout: trimRunes(field(r, "layout"), maxFieldRunes),
+		Redraw: r.FormValue("redraw") != "",
+	}
 	if f.Name == "" {
 		layout.FragmentsStatus(w, r, http.StatusUnprocessableEntity, views.ElementNameField("", "Give it a name: pages refer to it by name.", true))
 		return

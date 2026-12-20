@@ -3,6 +3,8 @@ package store
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -792,5 +794,79 @@ func TestElements(t *testing.T) {
 	}
 	if got, _ := s.Elements(ctx, st.ID); len(got) != 0 {
 		t.Fatalf("all gone: %+v", got)
+	}
+}
+
+func TestSessionTokenIsHashedAndPrunedAndRevoked(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	u, err := s.CreateUser(ctx, "secuser", "Sec User", "h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.SetUserEnabled(ctx, "secuser", true)
+	tok, err := s.CreateSession(ctx, u.ID, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Raw token must NOT appear in sessions.token; only its SHA-256 hash.
+	var stored string
+	if err := s.db.QueryRowContext(ctx, `SELECT token FROM sessions WHERE user_id = ?`, u.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored == tok || stored != sessionTokenHash(tok) {
+		t.Fatalf("session token stored unhashed: %q", stored)
+	}
+	// Expired sessions are removed by PruneExpiredSessions.
+	_, _ = s.CreateSession(ctx, u.ID, -time.Minute)
+	_, _ = s.CreateSession(ctx, u.ID, -time.Hour)
+	pruned, err := s.PruneExpiredSessions(ctx)
+	if err != nil || pruned != 2 {
+		t.Fatalf("PruneExpiredSessions = %d %v, want 2 nil", pruned, err)
+	}
+	// Active session still works until the user is disabled.
+	if got, err := s.UserBySession(ctx, tok); err != nil || got.ID != u.ID {
+		t.Fatalf("active session broken after prune: %v %v", got, err)
+	}
+	if err := s.SetUserEnabled(ctx, "secuser", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UserBySession(ctx, tok); err != ErrNotFound {
+		t.Fatalf("disabling user should revoke sessions, got %v", err)
+	}
+	if _, err := s.UserBySession(ctx, ""); err != ErrNotFound {
+		t.Fatalf("empty token should return ErrNotFound, got %v", err)
+	}
+}
+
+func pngHeaderBomb(w, h uint32) []byte {
+	var buf bytes.Buffer
+	buf.Write([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
+	var ihdr [13]byte
+	binary.BigEndian.PutUint32(ihdr[0:4], w)
+	binary.BigEndian.PutUint32(ihdr[4:8], h)
+	ihdr[8] = 8
+	ihdr[9] = 2
+	var lb [4]byte
+	binary.BigEndian.PutUint32(lb[:], 13)
+	buf.Write(lb[:])
+	buf.WriteString("IHDR")
+	buf.Write(ihdr[:])
+	c := crc32.NewIEEE()
+	_, _ = c.Write([]byte("IHDR"))
+	_, _ = c.Write(ihdr[:])
+	var cb [4]byte
+	binary.BigEndian.PutUint32(cb[:], c.Sum32())
+	buf.Write(cb[:])
+	return buf.Bytes()
+}
+
+func TestNormalizeAndThumbRejectDecompressionBomb(t *testing.T) {
+	bomb := pngHeaderBomb(20000, 20000)
+	if _, err := NormalizeImage(bomb, 1200); err == nil {
+		t.Fatal("NormalizeImage should reject oversized dimensions")
+	}
+	if _, err := makeThumb(bomb); err == nil {
+		t.Fatal("makeThumb should reject oversized dimensions")
 	}
 }

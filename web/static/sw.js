@@ -16,7 +16,7 @@ const OFFLINE = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 </style></head><body><main>
 <svg width="72" height="72" viewBox="0 0 64 64" aria-hidden="true"><rect x="4" y="4" width="56" height="56" rx="12" fill="#221B3A"/><rect x="12" y="12" width="40" height="40" rx="6" fill="#FFD23F"/><path d="M20 22h24M20 32h24M20 42h14" stroke="#221B3A" stroke-width="5" stroke-linecap="round"/><circle cx="46" cy="44" r="8" fill="#FF7A3D" stroke="#221B3A" stroke-width="4"/></svg>
 <h1>You're offline</h1><p>Pictura needs the internet to draw and read your stories.</p>
-<button onclick="location.reload()">Try again</button>
+<form method="get"><button type="submit">Try again</button></form>
 </main></body></html>`;
 
 self.addEventListener('install', () => self.skipWaiting());
