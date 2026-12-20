@@ -24,7 +24,7 @@ import (
 
 const (
 	DefaultBaseURL      = "https://api.meta.ai/v1"
-	DefaultTextModel    = "muse-spark-1.3-contributor"
+	DefaultTextModel    = "muse-spark-1.3"
 	DefaultImageModel   = "muse-image-1.0"
 	DefaultSegmentModel = "sam-3.1"
 )

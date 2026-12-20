@@ -326,7 +326,7 @@ func TestCheckAndLimits(t *testing.T) {
 		w.Header().Set("x-ratelimit-remaining-requests", "149")
 		w.Header().Set("x-ratelimit-limit-tokens", "3000000")
 		w.Header().Set("x-ratelimit-remaining-tokens", "2999000")
-		_, _ = w.Write([]byte(`{"data":[{"id":"muse-spark-1.3-contributor"},{"id":"muse-image-1.0"}]}`))
+		_, _ = w.Write([]byte(`{"data":[{"id":"muse-spark-1.3"},{"id":"muse-image-1.0"}]}`))
 	}))
 	defer srv.Close()
 	c := New("k")

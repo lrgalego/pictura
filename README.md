@@ -1,7 +1,7 @@
 # Pictura
 
 Paste a script, get a comic. Pictura reads a story with **Muse Spark**
-(`muse-spark-1.3-contributor`) and designs the cast, storyboards the pages
+(`muse-spark-1.3`) and designs the cast, storyboards the pages
 with **GPT-6 Luna** and draws every page with **Muse Image**
 (`muse-image-1.0`), with the writer approving and adjusting each step.
 
