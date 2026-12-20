@@ -182,7 +182,7 @@ const castingPersona = `You are a casting director for an illustrated story that
 // have a voice keep it and are listed as taken. It returns the narrator
 // voice (the story's current one when it already had one) and a voice per
 // character id that was missing one.
-func CastVoices(ctx context.Context, ai AI, story *store.Story, chars []*store.Character) (string, map[int64]string, error) {
+func CastVoices(ctx context.Context, ai Chatter, story *store.Story, chars []*store.Character) (string, map[int64]string, error) {
 	var need []*store.Character
 	var taken []string
 	for _, c := range chars {

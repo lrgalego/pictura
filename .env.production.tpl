@@ -26,14 +26,15 @@ R2_BUCKET=pictura-media
 # tones, so keep this line.
 ELEVENLABS_API_KEY=op://pictura/elevenlabs-api/credential
 
-# OpenAI plans the storyboard and reads the lettering off every drawn page
-# (GPT-6 Luna). Without it Muse Spark does both, slower and for many times
-# the price.
+# OpenAI does every text step (GPT-6 Luna): it reads the script, designs
+# the cast and the world, plans the storyboard, casts the voices and reads
+# the lettering and the sounds off every drawn page. Without it Muse Spark
+# does them, slower and for many times the price.
 OPENAI_API_KEY=op://pictura/openai-prod/credential
 
-# OpenRouter stands in when OpenAI fails twice to plan a storyboard or read
-# a page: Claude Haiku does it, from hosts that do not keep what they are
-# sent. Without it such a storyboard or page fails. One key serves
+# OpenRouter stands in when OpenAI fails a text step twice: Claude Haiku
+# does it, from hosts that do not keep what they are sent. Without it such
+# a step fails. One key serves
 # development and production for now.
 OPENROUTER_API_KEY=op://pictura/openrouter-api/credential
 

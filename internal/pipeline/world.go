@@ -23,7 +23,7 @@ var elementSchema = obj(map[string]any{
 }, "kind", "name", "visual", "layout")
 
 var worldSchema = obj(map[string]any{
-	"elements": arr(elementSchema),
+	"elements": most(18, arr(elementSchema)),
 }, "elements")
 
 // ElementSpec is a place or a prop as the designer writes it.
@@ -46,26 +46,27 @@ How to write it:
 - Describe what things look like, never how they are drawn: no art style, medium, linework or rendering — the writer picks the look separately and can change it. Always name colors and materials.
 - Follow every detail the script gives (a red door, a pie cooling on the windowsill, three carts on one track) and invent the rest to fit the world.
 - A place's layout is a plan the artist keeps for every panel there: decide where everything is once, so a character can only leave through a door that exists and something outside the window stays outside.
+- Write enough to draw from. visual runs 40 to 70 words; so does layout. Where the script is silent, decide: a size, a shape, colors, materials, what stands where. Never answer "unspecified" or leave a field vague.
 
-Order places by first appearance, then props by first appearance. At most 8 places and 10 props: keep the ones that matter most to the story. Answer only with JSON matching the schema.`
+Order places by first appearance, then props by first appearance. At most 8 places and 10 props, counted before you answer: keep the ones that matter most to the story, and when unsure about a prop, leave it out (furniture and fixtures belong to their place's layout, food on a table to the table). Most stories need two to six props, and a story that handles any object has at least one. Nothing is listed twice: a thing is a place or a prop, never both. Answer only with JSON matching the schema.`
 
 // DesignWorld finds the places and props of a story and describes them.
-func DesignWorld(ctx context.Context, ai AI, story *store.Story, chars []*store.Character) ([]ElementSpec, error) {
+func DesignWorld(ctx context.Context, ai Chatter, story *store.Story, chars []*store.Character) ([]ElementSpec, error) {
 	user := fmt.Sprintf("Title: %s\nWorld: %s\n\nCAST (already designed; never list them):\n%s\n\nSCRIPT:\n%s",
 		story.Title, story.World, castNames(chars), story.Script)
 	return askWorld(ctx, ai, user, true)
 }
 
 // AdjustWorld revises the whole world according to the writer's feedback.
-func AdjustWorld(ctx context.Context, ai AI, story *store.Story, chars []*store.Character, world []*store.Element, feedback string) ([]ElementSpec, error) {
-	user := fmt.Sprintf("World: %s\n\nCAST (never list them):\n%s\n\nCURRENT PLACES AND PROPS:\n%s\n\nWRITER'S FEEDBACK:\n%s\n\nReturn the full revised list (the same places and props unless the feedback adds or removes some), applying the feedback and keeping everything else unchanged, names included.\n\nSCRIPT (for reference):\n%s",
+func AdjustWorld(ctx context.Context, ai Chatter, story *store.Story, chars []*store.Character, world []*store.Element, feedback string) ([]ElementSpec, error) {
+	user := fmt.Sprintf("World: %s\n\nCAST (never list them):\n%s\n\nCURRENT PLACES AND PROPS:\n%s\n\nWRITER'S FEEDBACK:\n%s\n\nReturn the full revised list (the same places and props unless the feedback adds or removes some), applying the feedback to the places and props it is about, names kept. What the feedback does not ask to change is copied back exactly as given, word for word and field by field: never reworded, tidied, completed or improved, even where it is shorter or plainer than you would write it.\n\nSCRIPT (for reference):\n%s",
 		story.World, castNames(chars), describeWorld(world), feedback, story.Script)
 	return askWorld(ctx, ai, user, true)
 }
 
 // AdjustElement revises one place or prop according to feedback.
-func AdjustElement(ctx context.Context, ai AI, story *store.Story, e *store.Element, feedback string) (*ElementSpec, error) {
-	user := fmt.Sprintf("World: %s\n\nELEMENT:\n%s\n\nWRITER'S FEEDBACK:\n%s\n\nReturn this one %s revised per the feedback, as a list of one; keep the name unless asked to change it, and keep every detail the feedback does not touch.\n\nSCRIPT (for reference):\n%s",
+func AdjustElement(ctx context.Context, ai Chatter, story *store.Story, e *store.Element, feedback string) (*ElementSpec, error) {
+	user := fmt.Sprintf("World: %s\n\nELEMENT:\n%s\n\nWRITER'S FEEDBACK:\n%s\n\nReturn this one %s revised per the feedback, as a list of one; keep the name unless asked to change it. Change only what the feedback is about. What the feedback does not ask to change is copied back exactly as given, word for word and field by field: never reworded, tidied, completed or improved, even where it is shorter or plainer than you would write it.\n\nSCRIPT (for reference):\n%s",
 		story.World, describeElement(e), feedback, e.Kind, story.Script)
 	specs, err := askWorld(ctx, ai, user, false)
 	if err != nil {
@@ -75,7 +76,7 @@ func AdjustElement(ctx context.Context, ai AI, story *store.Story, e *store.Elem
 	return &specs[0], nil
 }
 
-func askWorld(ctx context.Context, ai AI, user string, many bool) ([]ElementSpec, error) {
+func askWorld(ctx context.Context, ai Chatter, user string, many bool) ([]ElementSpec, error) {
 	var out struct {
 		Elements []ElementSpec `json:"elements"`
 	}

@@ -180,3 +180,28 @@ func TestPlanners(t *testing.T) {
 		t.Fatal("a client without an HTTP client gets one")
 	}
 }
+
+func TestWriters(t *testing.T) {
+	if got := Writers(nil, nil); len(got) != 0 {
+		t.Fatalf("no keys, no writers: %+v", got)
+	}
+	first, standIn := openai.New("k"), openrouter.New("k")
+	first.Effort, standIn.Effort = "medium", openrouter.NoReasoning
+	got := Writers(first, standIn)
+	if len(got) != 2 {
+		t.Fatalf("writers: %+v", got)
+	}
+	luna, haiku := got[0].Chat.(*openai.Client), got[1].Chat.(*openrouter.Client)
+	if luna.Model != openai.DefaultModel || luna.Effort != "low" || !luna.Strict || luna.HTTP.Timeout != 3*time.Minute {
+		t.Fatalf("GPT-6 Luna writes first, at low reasoning and held to the schema: %+v", luna)
+	}
+	if haiku.Model != openrouter.DefaultModel || haiku.Effort != "low" || !haiku.Strict || haiku.MaxTokens != 20000 || haiku.HTTP.Timeout != 4*time.Minute || got[1].Notes["analysis"] == "" {
+		t.Fatalf("Claude Haiku stands in, with its own notes and room to write: %+v", haiku)
+	}
+	if first.Strict || first.Effort != "medium" || standIn.Strict || standIn.MaxTokens != 0 {
+		t.Fatalf("the clients handed in are left as they were: %+v %+v", first, standIn)
+	}
+	if only := Writers(first, nil); len(only) != 1 {
+		t.Fatalf("no stand-in without OpenRouter: %+v", only)
+	}
+}

@@ -141,7 +141,7 @@ func SoundPrompt(story *store.Story, page *store.Page, lines []PlanLine) string 
 	fmt.Fprintf(&b, "Story: %s. World: %s\nPage %d: %s\n\n", story.Title, story.World, page.Number, page.Summary)
 	b.WriteString(`Split every line below into parts that cover all its words, in order, without gaps or overlaps:
 - "speech": words the speaker actually says (for captions and titles, the narrator reads them). Most words are speech.
-- "vocal": an onomatopoeia for a sound the speaker makes with their own voice — a yawn ("Yaaawn"), a laugh ("Ha ha!", "Hee hee"), a giggle, a sigh ("Sigh…", "Haaah"), a gasp ("Eep!", "Gasp!"), a growl ("Grr"), snoring ("Zzz"), a scream ("Aaah!"), crying ("Waaah"). Give the tag that fits best.
+- "vocal": an onomatopoeia for a sound the speaker makes with their own voice — a yawn ("Yaaawn", a sleepy "Ahhh…"), a laugh ("Ha ha!", "Hee hee"), a giggle, a sigh ("Sigh…", "Haaah"), a gasp ("Eep!", "Gasp!"), a growl ("Grr"), snoring ("Zzz"), a scream ("Aaah!"), crying ("Waaah"). Give the tag that fits best.
 - "effect": the sound of something in the world rather than a voice — impacts, footsteps, explosions, magic, weather, animals, machines ("STOMP!", "POOF!", "BOOM!", "Splash", "Tweet tweet", "Whoosh"). Describe it concretely for a sound designer and give its length, usually 0.5 to 2 seconds.
 Words a character deliberately says are speech even when they are loud or short ("Stop!", "Help!"). Look at the page to judge what is happening. Keep a line as one speech part unless some words really are a sound.
 
@@ -164,7 +164,7 @@ LINES (word indices in brackets):
 // PlanSounds runs the sound-design pass over a page's lines. A line whose
 // plan does not fit its words is left as plain speech, so a sloppy answer
 // never loses words.
-func PlanSounds(ctx context.Context, ai AI, story *store.Story, page *store.Page, png []byte, lines []PlanLine) ([][]Part, error) {
+func PlanSounds(ctx context.Context, ai Chatter, story *store.Story, page *store.Page, png []byte, lines []PlanLine) ([][]Part, error) {
 	out := make([][]Part, len(lines))
 	for i, l := range lines {
 		out[i] = speechOnly(len(l.Words))
@@ -377,7 +377,7 @@ var adjustLineSchema = obj(map[string]any{
 
 // AdjustLine re-plans one line from the writer's direction. The current
 // plan is given so an unrelated part is kept.
-func AdjustLine(ctx context.Context, ai AI, story *store.Story, page *store.Page, line PlanLine, current []Part, delivery, direction string) (*LineAdjustment, error) {
+func AdjustLine(ctx context.Context, ai Chatter, story *store.Story, page *store.Page, line PlanLine, current []Part, delivery, direction string) (*LineAdjustment, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Story: %s. World: %s\nPage %d: %s\n\n", story.Title, story.World, page.Number, page.Summary)
 	who := line.Speaker

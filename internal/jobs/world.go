@@ -26,7 +26,7 @@ func (r *Runner) DesignWorld(storyID int64) error {
 		if err != nil {
 			return err
 		}
-		specs, err := pipeline.DesignWorld(ctx, r.aiFor(story, models.Script), story, chars)
+		specs, err := pipeline.DesignWorld(ctx, r.writer(story), story, chars)
 		if err != nil {
 			return err
 		}
@@ -81,7 +81,7 @@ func (r *Runner) AdjustWorld(storyID int64, feedback string) error {
 		if err != nil {
 			return err
 		}
-		specs, err := pipeline.AdjustWorld(ctx, r.aiFor(story, models.Script), story, chars, existing, feedback)
+		specs, err := pipeline.AdjustWorld(ctx, r.writer(story), story, chars, existing, feedback)
 		if err != nil {
 			return err
 		}
@@ -130,7 +130,7 @@ func (r *Runner) ReviseElement(storyID, elementID int64, feedback string) error 
 			return err
 		}
 		report(0, 0, "Revising "+e.Name+"…")
-		spec, err := pipeline.AdjustElement(ctx, r.aiFor(story, models.Script), story, e, feedback)
+		spec, err := pipeline.AdjustElement(ctx, r.writer(story), story, e, feedback)
 		if err != nil {
 			return err
 		}

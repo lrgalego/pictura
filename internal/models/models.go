@@ -275,3 +275,32 @@ func patient(h *http.Client, timeout time.Duration) *http.Client {
 	c.Timeout = timeout
 	return &c
 }
+
+// Writers are the models that do the text work besides the storyboard
+// (reading the script, the world, the voice casting, a page's sounds), in
+// the order they are asked: GPT-6 Luna first, Claude Haiku 5.5 from
+// OpenRouter when OpenAI fails, each held to the schema and asked in its
+// own way. Either may be nil.
+//
+// On the writer's own stories Luna at low reasoning read a script in 4 to
+// 17 seconds for about a tenth of a cent, designed a world in 3 to 18 and
+// cast the voices in 2 to 5, where Muse Spark took 20 to 75 seconds and
+// 1 to 3 cents for each; its sound plans agreed with the ones kept for 20
+// pages on 99 words in 100, in 4 seconds a page against 14. Haiku costs
+// and takes about the same as Luna.
+func Writers(first *openai.Client, standIn *openrouter.Client) pipeline.Writers {
+	var out pipeline.Writers
+	if first != nil {
+		c := *first
+		c.Effort, c.Strict = "low", true
+		c.HTTP = patient(first.HTTP, 3*time.Minute)
+		out = append(out, pipeline.Writer{Chat: &c, Notes: pipeline.LunaNotes})
+	}
+	if standIn != nil {
+		c := *standIn
+		c.Effort, c.Strict, c.MaxTokens = "low", true, 20000
+		c.HTTP = patient(standIn.HTTP, 4*time.Minute)
+		out = append(out, pipeline.Writer{Chat: &c, Notes: pipeline.HaikuWriterNotes})
+	}
+	return out
+}

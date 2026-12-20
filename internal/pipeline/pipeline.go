@@ -201,11 +201,29 @@ type PageSpec struct {
 
 // ---------- text steps ----------
 
-const analystPersona = `You are a story editor and character designer for an illustrated comic adaptation. You read scripts closely and write precise, visual, illustrator-ready descriptions. Never invent characters that are not in the script; do include unnamed but recurring ones with a descriptive name (e.g. "The Innkeeper"). Only include characters that appear on the page — skip those merely mentioned. Order characters by importance. Write names in natural capitalization ("Mara", not "MARA") even when the script shouts them. Describe what things look like, never how they are drawn: no art style, medium, linework or rendering — the writer picks the look separately and can change it, so a description must suit any style. Answer only with JSON matching the schema.`
+// analystPersona was tuned on GPT-6 Luna at low reasoning. Asked only to
+// describe the cast, Luna and Claude Haiku wrote "not specified" for all
+// the script leaves open (most of what a character looks like) and cast
+// crowds and voices; told to design what is open, they write sheets as
+// full as Muse Spark's.
+const analystPersona = `You are the story editor and character designer of an illustrated comic adaptation. You read the script closely, then design its cast: precise, visual descriptions an illustrator can draw from without ever reading the script.
+
+Who is in the cast:
+- Every character who acts or speaks on the page as an individual, named or not. An unnamed one gets a short descriptive name from what sets them apart in the story ("The Innkeeper", "The Table-Flipper"), never a number ("The First Engineer").
+- Nobody else. Never invent a character. Skip those who are only mentioned, remembered or heard as a voice nobody sees. A crowd, a group or the animals of the background ("the coworkers", "the diners", "the frogs") are not cast: the page artist draws them from the storyboard.
+- Order the cast by importance. Spell a name exactly as the script does, never corrected, and capitalize it as a name whatever the script's case ("Mara", not "MARA"; "Little Own", not "Little own"). Someone the script knows only by their tie to another is named by it ("Lucas's Wife").
+
+How to design them:
+- A script seldom says what anyone looks like. Keep every detail it gives, then design all it leaves open yourself, to fit the character and the world: decide on an age, a build, a face, hair, skin, eyes and an outfit. Never answer "unspecified", "not described" or "unknown", and never leave a field vague: the illustrator needs a decision, and the writer can change it afterwards. A narrator who takes part in the story is designed like anyone else.
+- visual runs 40 to 70 words: species, build and height, face shape, hair color and style, skin tone, eye color, and, where it suits them, one mark that makes them theirs. wardrobe is one signature outfit with its colors and materials. age is definite ("about 30", "9 years old"), role a word or two ("protagonist", "rival").
+- Make the cast easy to tell apart at a glance: different builds, hair and colors.
+- Describe what things look like, never how they are drawn: no art style, medium, linework or rendering. The writer picks the look separately and can change it, so a description must suit any style.
+
+The title is the script's own when it has one. Answer only with JSON matching the schema.`
 
 // Analyze extracts the cast and the world from a script. It is blind to the
 // look, so the writer can pick or change it without the cast being re-read.
-func Analyze(ctx context.Context, ai AI, script string) (*Analysis, error) {
+func Analyze(ctx context.Context, ai Chatter, script string) (*Analysis, error) {
 	user := "SCRIPT:\n" + script
 	var out Analysis
 	if err := ai.ChatJSON(ctx, analystPersona, user, nil, "analysis", analysisSchema, &out); err != nil {
@@ -218,9 +236,9 @@ func Analyze(ctx context.Context, ai AI, script string) (*Analysis, error) {
 }
 
 // AdjustCharacters revises the whole cast according to the writer's feedback.
-func AdjustCharacters(ctx context.Context, ai AI, story *store.Story, chars []*store.Character, feedback string) ([]CharacterSpec, error) {
+func AdjustCharacters(ctx context.Context, ai Chatter, story *store.Story, chars []*store.Character, feedback string) ([]CharacterSpec, error) {
 	var b strings.Builder
-	fmt.Fprintf(&b, "World: %s\n\nCURRENT CAST:\n%s\n\nWRITER'S FEEDBACK:\n%s\n\nReturn the full revised cast (same characters unless the feedback adds or removes some), applying the feedback and keeping everything else unchanged.\n\nSCRIPT (for reference):\n%s",
+	fmt.Fprintf(&b, "World: %s\n\nCURRENT CAST:\n%s\n\nWRITER'S FEEDBACK:\n%s\n\nReturn the full revised cast (same characters unless the feedback adds or removes some), applying the feedback to the characters and fields it is about. What the feedback does not ask to change is copied back exactly as given, word for word and field by field: never reworded, tidied, completed or improved, even where it is shorter or plainer than you would write it.\n\nSCRIPT (for reference):\n%s",
 		story.World, describeCast(chars), feedback, story.Script)
 	var out struct {
 		Characters []CharacterSpec `json:"characters"`
@@ -235,7 +253,7 @@ func AdjustCharacters(ctx context.Context, ai AI, story *store.Story, chars []*s
 }
 
 // AdjustCharacter revises one character according to feedback.
-func AdjustCharacter(ctx context.Context, ai AI, story *store.Story, c *store.Character, feedback string, refs []Reference) (*CharacterSpec, error) {
+func AdjustCharacter(ctx context.Context, ai Chatter, story *store.Story, c *store.Character, feedback string, refs []Reference) (*CharacterSpec, error) {
 	if strings.TrimSpace(feedback) == "" {
 		feedback = "(no written notes; match the attached reference images)"
 	}
@@ -243,7 +261,7 @@ func AdjustCharacter(ctx context.Context, ai AI, story *store.Story, c *store.Ch
 	if len(refs) > 0 {
 		rule = fmt.Sprintf("\n\nThe writer attached %d reference image(s) for this character: photos, sketches, outfits or props they should match. Describe what you see in them precisely in the visual, wardrobe and items fields.", len(refs))
 	}
-	user := fmt.Sprintf("World: %s\n\nCHARACTER:\n%s\n\nWRITER'S FEEDBACK:\n%s%s\n\nReturn this one character revised per the feedback; keep the name unless asked to change it, and keep every detail the feedback does not touch.",
+	user := fmt.Sprintf("World: %s\n\nCHARACTER:\n%s\n\nWRITER'S FEEDBACK:\n%s%s\n\nReturn this one character revised per the feedback; keep the name unless asked to change it. Change only the fields the feedback is about (an outfit is wardrobe, not personality). What the feedback does not ask to change is copied back exactly as given, word for word and field by field: never reworded, tidied, completed or improved, even where it is shorter or plainer than you would write it.",
 		story.World, describeCharacter(c), feedback, rule)
 	var out struct {
 		Characters []CharacterSpec `json:"characters"`

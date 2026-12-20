@@ -198,7 +198,7 @@ func TestTextStepsBuildTheRightPrompts(t *testing.T) {
 	if err != nil || len(an.Characters) == 0 {
 		t.Fatalf("analyze: %+v %v", an, err)
 	}
-	if r.schema != "analysis" || strings.Contains(r.user, "Art direction") || !strings.Contains(r.system, "never how they are drawn") || !strings.Contains(r.user, "SCRIPT:") || !strings.Contains(r.system, "natural capitalization") {
+	if r.schema != "analysis" || strings.Contains(r.user, "Art direction") || !strings.Contains(r.system, "never how they are drawn") || !strings.Contains(r.user, "SCRIPT:") || !strings.Contains(r.system, "capitalize it as a name") || !strings.Contains(r.system, "Never answer \"unspecified\"") {
 		t.Fatalf("analyze prompt: %q %q", r.schema, r.user)
 	}
 

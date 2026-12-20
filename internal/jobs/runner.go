@@ -38,6 +38,10 @@ type Runner struct {
 	// that answers, in order. Without any, the story's storyboard model
 	// plans it.
 	Planners []pipeline.Planner
+	// Writers, when set, do the rest of the text work (reading the script,
+	// the world, the voice casting, a page's sounds): the first that answers,
+	// in order. Without any, the story's script model does it.
+	Writers pipeline.Writers
 
 	st           *store.Store
 	ai           pipeline.AI
@@ -83,6 +87,14 @@ func (r *Runner) planners(story *store.Story) []pipeline.Planner {
 		return r.Planners
 	}
 	return []pipeline.Planner{{Chat: r.aiFor(story, models.Storyboard)}}
+}
+
+// writer is the model that does a story's text work besides the storyboard.
+func (r *Runner) writer(story *store.Story) pipeline.Chatter {
+	if len(r.Writers) > 0 {
+		return r.Writers
+	}
+	return r.aiFor(story, models.Script)
 }
 
 // speaker is the voice a story picked.
@@ -261,7 +273,7 @@ func (r *Runner) Analyze(storyID int64) error {
 		if err != nil {
 			return err
 		}
-		an, err := pipeline.Analyze(ctx, r.aiFor(story, models.Script), story.Script)
+		an, err := pipeline.Analyze(ctx, r.writer(story), story.Script)
 		if err != nil {
 			return err
 		}
@@ -304,7 +316,7 @@ func (r *Runner) CastVoices(storyID int64) error {
 		if err != nil {
 			return err
 		}
-		narrator, voices, err := pipeline.CastVoices(ctx, r.aiFor(story, models.Script), story, chars)
+		narrator, voices, err := pipeline.CastVoices(ctx, r.writer(story), story, chars)
 		if err != nil {
 			return err
 		}
@@ -333,7 +345,7 @@ func (r *Runner) castVoices(ctx context.Context, storyID int64) {
 	if err != nil {
 		return
 	}
-	narrator, voices, err := pipeline.CastVoices(ctx, r.aiFor(story, models.Script), story, chars)
+	narrator, voices, err := pipeline.CastVoices(ctx, r.writer(story), story, chars)
 	if err != nil {
 		log.Printf("cast voices story %d: %v", storyID, err)
 		return
@@ -590,7 +602,7 @@ func (r *Runner) Revise(storyID, charID int64, feedback string, revise, draw boo
 			return err
 		}
 		if strings.TrimSpace(feedback) != "" || revise {
-			spec, err := pipeline.AdjustCharacter(ctx, r.aiFor(story, models.Script), story, c, feedback, refs)
+			spec, err := pipeline.AdjustCharacter(ctx, r.writer(story), story, c, feedback, refs)
 			if err != nil {
 				return err
 			}
@@ -634,7 +646,7 @@ func (r *Runner) adopt(ctx context.Context, storyID, charID int64) error {
 			return err
 		}
 		refs := []pipeline.Reference{{Filename: "character-sheet.png", Note: "the finished character sheet the writer supplied; it is authoritative", PNG: png}}
-		spec, err := pipeline.AdjustCharacter(ctx, r.aiFor(story, models.Script), story, c,
+		spec, err := pipeline.AdjustCharacter(ctx, r.writer(story), story, c,
 			"A finished character sheet was uploaded and will be used as-is for every page. Rewrite the visual, wardrobe and items fields to describe exactly what the sheet shows, in the same order of detail as before. Keep the name, role, age and personality unless the sheet clearly contradicts them.", refs)
 		if err != nil {
 			return err
@@ -726,7 +738,7 @@ func (r *Runner) AdjustCast(storyID int64, feedback string) error {
 		if err != nil {
 			return err
 		}
-		specs, err := pipeline.AdjustCharacters(ctx, r.aiFor(story, models.Script), story, existing, feedback)
+		specs, err := pipeline.AdjustCharacters(ctx, r.writer(story), story, existing, feedback)
 		if err != nil {
 			return err
 		}
@@ -1367,7 +1379,7 @@ func (r *Runner) designSounds(ctx context.Context, story *store.Story, p *store.
 			plan[i].Words = append(plan[i].Words, w.Text)
 		}
 	}
-	parts, err := pipeline.PlanSounds(ctx, r.ai, story, p, png, plan)
+	parts, err := pipeline.PlanSounds(ctx, r.writer(story), story, p, png, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -1647,7 +1659,7 @@ func (r *Runner) AdjustLine(storyID, lineID int64, direction string) error {
 		for _, w := range old.Words {
 			plan.Words = append(plan.Words, w.Text)
 		}
-		adj, err := pipeline.AdjustLine(ctx, r.ai, story, p, plan, currentParts(old), old.Delivery, direction)
+		adj, err := pipeline.AdjustLine(ctx, r.writer(story), story, p, plan, currentParts(old), old.Delivery, direction)
 		if err != nil {
 			return err
 		}

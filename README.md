@@ -1,9 +1,9 @@
 # Pictura
 
-Paste a script, get a comic. Pictura reads a story with **Muse Spark**
-(`muse-spark-1.3`) and designs the cast, storyboards the pages
-with **GPT-6 Luna** and draws every page with **Muse Image**
-(`muse-image-1.0`), with the writer approving and adjusting each step.
+Paste a script, get a comic. Pictura reads a story, designs the cast and
+storyboards the pages with **GPT-6 Luna**, and draws every page with
+**Muse Image** (`muse-image-1.0`), with the writer approving and adjusting
+each step.
 
 The workflow, one screen per step:
 
@@ -50,15 +50,17 @@ placeholder-art mode so the whole workflow can be exercised for free.
 
 Optional: `META_TEXT_MODEL` / `META_IMAGE_MODEL` override the model ids.
 
-The storyboard is planned and the lettering on each drawn page read by
-**OpenAI** (GPT-6 Luna at low reasoning, with OpenAI's prompt cache off, as a
-script is planned and a page read once): `OPENAI_API_KEY`, resolved in
+Every text step (reading the script, the cast, the world, the storyboard,
+the voice casting, the lettering and the sounds of each drawn page) is done
+by **OpenAI** (GPT-6 Luna at low reasoning, with OpenAI's prompt cache off,
+as a script is planned and a page read once): `OPENAI_API_KEY`, resolved in
 development from `op://pictura/openai-dev` by `.env.dev.tpl`. Without it Muse
-Spark does both. When OpenAI fails twice, Claude Haiku 5.5 on **OpenRouter**
-stands in (`OPENROUTER_API_KEY`, low reasoning, only hosts that do not keep
-what they are sent), asked in its own way: for a storyboard with a few notes
-closing the prompt, for a page for its word boxes in pixels. Without that key
-the storyboard or the page fails. A long story's storyboard takes Luna about
+Spark (`muse-spark-1.3`) does them. When OpenAI fails twice, Claude Haiku 5.5
+on **OpenRouter** stands in (`OPENROUTER_API_KEY`, low reasoning, only hosts
+that do not keep what they are sent), asked in its own way: with a few notes
+closing the prompt where its answers slip, and for a page for its word boxes
+in pixels. Without that key the step fails. Meta keeps the drawing and the
+balloon finding. A long story's storyboard takes Luna about
 50 seconds and 0.6 cents, Haiku about two minutes and 2 cents.
 
 Voices come from **ElevenLabs** (Meta's Model API has speech-to-text but no
@@ -78,12 +80,12 @@ commercial use), so real use needs a paid plan.
 How a page is read aloud (`internal/pipeline/lettering.go`, run by the
 `narrate` job when the whole book has been drawn, or when the reader asks):
 the drawn page, not the storyboard, is the truth, since the image model
-sometimes letters what the plan did not ask for. Muse Spark reads the
+sometimes letters what the plan did not ask for. GPT-6 Luna reads the
 lettering in reading order with who says each line (checked against the
 script) and rough word boxes; SAM 3.1 boxes every "speech bubble" and
 "caption"; inside each box the ink is split into rows and words by the gaps
-between glyphs, guided by what Spark read, which gives pixel-exact word
-boxes. A sound-design pass (Muse Spark again, looking at the page) then
+between glyphs, guided by what was read, which gives pixel-exact word
+boxes. A sound-design pass (Luna again, looking at the page) then
 splits each line into speech, vocals the speaker performs (a yawn, a growl,
 a gasp: ElevenLabs audio tags in the speaker's own voice, since "Yaaawn" read
 literally comes out as "Yon!") and sound effects of the world (stomps,

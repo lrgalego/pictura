@@ -127,20 +127,22 @@ func main() {
 	runner := jobs.New(st, ai, 3)
 	runner.Voice = voice
 	runner.Models = router
-	// The storyboard is planned and the lettering read by OpenAI when its
-	// key is set, by Meta otherwise. With an OpenRouter key too, what OpenAI
-	// fails twice goes to the stand-in there, which is asked in its own way.
+	// Every text step (reading the script, the cast, the world, the
+	// storyboard, the voice casting, a page's lettering and sounds) is done
+	// by OpenAI when its key is set, by Meta otherwise. With an OpenRouter
+	// key too, what OpenAI fails twice goes to the stand-in there, which is
+	// asked in its own way. Meta keeps the drawing and the balloon finding.
 	var openaiClient *openai.Client
 	var standIn *openrouter.Client
 	switch okey := strings.TrimSpace(os.Getenv("OPENAI_API_KEY")); {
 	case metaClient == nil:
 	case okey == "":
-		log.Printf("OPENAI_API_KEY is not set — the storyboard is planned and the lettering read by %s", metaClient.TextModel)
+		log.Printf("OPENAI_API_KEY is not set — every text step is done by %s", metaClient.TextModel)
 	default:
 		openaiClient = openai.New(okey)
 		openaiClient.Record = record
 		runner.Letterers = []pipeline.Letterer{{Chat: openaiClient}}
-		log.Printf("OpenAI API: storyboard planned and lettering read by %s (%s reasoning)", openaiClient.Model, openaiClient.Effort)
+		log.Printf("OpenAI API: every text step is done by %s (%s reasoning)", openaiClient.Model, openaiClient.Effort)
 		if rkey := strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY")); rkey != "" {
 			standIn = openrouter.New(rkey)
 			standIn.Record = record
@@ -148,9 +150,10 @@ func main() {
 			runner.Letterers = append(runner.Letterers, pipeline.Letterer{Chat: standIn, Pixels: true})
 			log.Printf("OpenRouter: %s (reasoning: %s) stands in when OpenAI fails twice", standIn.Model, standIn.Effort)
 		} else {
-			log.Printf("OPENROUTER_API_KEY is not set — no stand-in when OpenAI cannot plan a storyboard or read a page")
+			log.Printf("OPENROUTER_API_KEY is not set — no stand-in when OpenAI fails a text step")
 		}
 		runner.Planners = models.Planners(openaiClient, standIn)
+		runner.Writers = models.Writers(openaiClient, standIn)
 	}
 	srv := &http.Server{
 		Addr:              fmt.Sprintf("%s:%d", *host, *port),
