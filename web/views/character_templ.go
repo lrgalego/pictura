@@ -1384,7 +1384,7 @@ func characterMain(v CharacterView) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 90, "<input type=\"file\" name=\"sheet\" accept=\"image/*\" class=\"visually-hidden\" onchange=\"this.form.requestSubmit()\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 90, "<input type=\"file\" name=\"sheet\" accept=\"image/*\" class=\"visually-hidden\" data-autosubmit=\"true\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1454,7 +1454,7 @@ func characterMain(v CharacterView) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 97, " Add images <input type=\"file\" name=\"references\" accept=\"image/*\" multiple class=\"visually-hidden\" onchange=\"this.form.requestSubmit()\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 97, " Add images <input type=\"file\" name=\"references\" accept=\"image/*\" multiple class=\"visually-hidden\" data-autosubmit=\"true\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

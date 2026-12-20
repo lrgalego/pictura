@@ -1,6 +1,7 @@
 package web
 
 import (
+	"log"
 	"net/http"
 	"strconv"
 	"sync"
@@ -127,9 +128,15 @@ func (s *server) voicePreview(w http.ResponseWriter, r *http.Request) {
 		}
 		text = pipeline.SampleLine(c, pages)
 	}
+	if !s.voiceLimiter.allow(strconv.FormatInt(userFrom(r.Context()).ID, 10)) {
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "too many voice preview requests", http.StatusTooManyRequests)
+		return
+	}
 	sp, err := s.samples.get(r, s.speaker(st), v.ID, models.VoiceTag(st, v.ID), text)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		log.Printf("voice preview story %d voice %s: %v", st.ID, v.ID, err)
+		http.Error(w, "could not generate voice preview", http.StatusBadGateway)
 		return
 	}
 	w.Header().Set("Content-Type", audioType(sp.Ext))
@@ -144,12 +151,20 @@ func audioType(ext string) string {
 	return "audio/mpeg"
 }
 
-// sampleCache keeps recent previews. It is small and forgets everything on
-// restart; a preview is a nicety, not data.
+// sampleCache keeps recent previews and deduplicates concurrent synthesis
+// requests for the same (voice tag, text) pair. It is small and forgets
+// everything on restart; a preview is a nicety, not data.
 type sampleCache struct {
-	mu    sync.Mutex
-	items map[string]*pipeline.Speech
-	order []string
+	mu       sync.Mutex
+	items    map[string]*pipeline.Speech
+	order    []string
+	inflight map[string]*sampleCall
+}
+
+type sampleCall struct {
+	done chan struct{}
+	sp   *pipeline.Speech
+	err  error
 }
 
 const sampleCacheSize = 64
@@ -163,25 +178,43 @@ func (c *sampleCache) get(r *http.Request, sp pipeline.Speaker, voice, tag, text
 		c.mu.Unlock()
 		return got, nil
 	}
-	c.mu.Unlock()
-	speech, err := sp.Speak(r.Context(), text, voice)
-	if err != nil {
-		return nil, err
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.items == nil {
-		c.items = map[string]*pipeline.Speech{}
-	}
-	if _, ok := c.items[key]; !ok {
-		c.order = append(c.order, key)
-		if len(c.order) > sampleCacheSize {
-			delete(c.items, c.order[0])
-			c.order = c.order[1:]
+	if call, ok := c.inflight[key]; ok {
+		c.mu.Unlock()
+		select {
+		case <-call.done:
+			return call.sp, call.err
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
 		}
 	}
-	c.items[key] = speech
-	return speech, nil
+	if c.inflight == nil {
+		c.inflight = map[string]*sampleCall{}
+	}
+	call := &sampleCall{done: make(chan struct{})}
+	c.inflight[key] = call
+	c.mu.Unlock()
+
+	speech, err := sp.Speak(r.Context(), text, voice)
+
+	c.mu.Lock()
+	call.sp, call.err = speech, err
+	close(call.done)
+	delete(c.inflight, key)
+	if err == nil {
+		if c.items == nil {
+			c.items = map[string]*pipeline.Speech{}
+		}
+		if _, ok := c.items[key]; !ok {
+			c.order = append(c.order, key)
+			if len(c.order) > sampleCacheSize {
+				delete(c.items, c.order[0])
+				c.order = c.order[1:]
+			}
+		}
+		c.items[key] = speech
+	}
+	c.mu.Unlock()
+	return speech, err
 }
 
 // speaker is the voice a story uses, for previews.

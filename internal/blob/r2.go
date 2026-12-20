@@ -118,7 +118,7 @@ func (r *R2) Get(ctx context.Context, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer out.Body.Close()
-	return io.ReadAll(out.Body)
+	return io.ReadAll(io.LimitReader(out.Body, 64<<20))
 }
 
 func (r *R2) Delete(ctx context.Context, name string) error {

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -351,5 +353,21 @@ func TestWith(t *testing.T) {
 	d := c.With("t", "", "s")
 	if d.TextModel != "t" || d.ImageModel != DefaultImageModel || d.SpeechModel != "s" || c.TextModel != DefaultTextModel {
 		t.Errorf("%+v", d)
+	}
+}
+
+func TestToPNGRejectsDecompressionBomb(t *testing.T) {
+	var bomb bytes.Buffer
+	bomb.Write([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'})
+	ihdr := []byte{0, 0, 0x4e, 0x20, 0, 0, 0x4e, 0x20, 8, 2, 0, 0, 0}
+	bomb.Write(ihdr)
+	c := crc32.NewIEEE()
+	_, _ = c.Write([]byte("IHDR"))
+	_, _ = c.Write(ihdr)
+	var cb [4]byte
+	binary.BigEndian.PutUint32(cb[:], c.Sum32())
+	bomb.Write(cb[:])
+	if _, err := toPNG(bomb.Bytes(), 1024, 1024); err == nil || !strings.Contains(err.Error(), "exceed limit") {
+		t.Fatalf("expected dimension limit error, got %v", err)
 	}
 }

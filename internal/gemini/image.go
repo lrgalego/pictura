@@ -119,8 +119,20 @@ func aspect(w, h int) string {
 	return best
 }
 
+const (
+	maxGeminiImageSide   = 8192
+	maxGeminiImagePixels = 36_000_000
+)
+
 // toPNG decodes an image and scales it to w×h as a PNG.
 func toPNG(raw []byte, w, h int) ([]byte, error) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("gemini: unreadable image: %w", err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxGeminiImageSide || cfg.Height > maxGeminiImageSide || int64(cfg.Width)*int64(cfg.Height) > maxGeminiImagePixels {
+		return nil, fmt.Errorf("gemini: image dimensions %dx%d exceed limit", cfg.Width, cfg.Height)
+	}
 	src, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
 		return nil, fmt.Errorf("gemini: unreadable image: %w", err)

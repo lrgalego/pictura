@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,6 +61,7 @@ var (
 	expect  playwright.PlaywrightAssertions
 	refPNG  string
 	db      *store.Store
+	ipSeq   atomic.Int32
 )
 
 func TestMain(m *testing.M) {
@@ -112,9 +114,11 @@ func TestMain(m *testing.M) {
 
 func newPage(t *testing.T) playwright.Page {
 	t.Helper()
+	ip := fmt.Sprintf("198.51.100.%d", ipSeq.Add(1))
 	ctx, err := browser.NewContext(playwright.BrowserNewContextOptions{
-		Viewport:      &playwright.Size{Width: 1280, Height: 800},
-		ReducedMotion: playwright.ReducedMotionReduce,
+		Viewport:         &playwright.Size{Width: 1280, Height: 800},
+		ReducedMotion:    playwright.ReducedMotionReduce,
+		ExtraHttpHeaders: map[string]string{"CF-Connecting-IP": ip},
 	})
 	if err != nil {
 		t.Fatal(err)

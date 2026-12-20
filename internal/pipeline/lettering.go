@@ -216,6 +216,9 @@ func ReadPage(ctx context.Context, ai AI, chars []*store.Character, page *store.
 // balloons. A reading is required; the segmentation is best effort
 // (without it, the reader's boxes are used as they are).
 func ReadPageWith(ctx context.Context, ai AI, readers []Letterer, chars []*store.Character, page *store.Page, png []byte) ([]LetterLine, error) {
+	if err := store.CheckImageBounds(png); err != nil {
+		return nil, fmt.Errorf("the page image cannot be read: %w", err)
+	}
 	img, _, err := image.Decode(bytes.NewReader(png))
 	if err != nil {
 		return nil, fmt.Errorf("the page image cannot be read: %w", err)
@@ -243,6 +246,9 @@ func ReadPageWith(ctx context.Context, ai AI, readers []Letterer, chars []*store
 // clips and timings stay. Lines that share a box are one balloon the sound
 // design split (speech, a vocal, an effect) and are measured together.
 func Remeasure(ctx context.Context, ai AI, png []byte, lines []LetterLine) ([]LetterLine, error) {
+	if err := store.CheckImageBounds(png); err != nil {
+		return nil, fmt.Errorf("the page image cannot be read: %w", err)
+	}
 	img, _, err := image.Decode(bytes.NewReader(png))
 	if err != nil {
 		return nil, fmt.Errorf("the page image cannot be read: %w", err)

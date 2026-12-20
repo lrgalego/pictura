@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -324,14 +325,19 @@ func (s *Store) UserByUsername(ctx context.Context, username string) (*User, err
 	return s.scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE username = ?`, strings.ToLower(username)))
 }
 
-// SetUserEnabled flips the account flag by username.
+// SetUserEnabled flips the account flag by username. Disabling an account
+// immediately revokes all of its active sessions.
 func (s *Store) SetUserEnabled(ctx context.Context, username string, enabled bool) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE users SET enabled = ? WHERE username = ?`, enabled, strings.ToLower(username))
+	uname := strings.ToLower(username)
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET enabled = ? WHERE username = ?`, enabled, uname)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
+	}
+	if !enabled {
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = ?)`, uname)
 	}
 	return nil
 }
@@ -369,30 +375,76 @@ func (s *Store) scanUser(row *sql.Row) (*User, error) {
 	return &u, nil
 }
 
+func sessionTokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
 func (s *Store) CreateSession(ctx context.Context, userID int64, ttl time.Duration) (string, error) {
 	token := randomHex(32)
 	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)`,
-		token, userID, time.Now().Add(ttl).UTC().Format(timeFmt))
+		sessionTokenHash(token), userID, time.Now().Add(ttl).UTC().Format(timeFmt))
 	return token, err
 }
 
 func (s *Store) UserBySession(ctx context.Context, token string) (*User, error) {
+	if token == "" {
+		return nil, ErrNotFound
+	}
 	var userID int64
 	var expires string
-	err := s.db.QueryRowContext(ctx, `SELECT user_id, expires_at FROM sessions WHERE token = ?`, token).Scan(&userID, &expires)
+	hashed := sessionTokenHash(token)
+	err := s.db.QueryRowContext(ctx, `SELECT user_id, expires_at FROM sessions WHERE token = ?`, hashed).Scan(&userID, &expires)
 	if err != nil {
 		return nil, ErrNotFound
 	}
 	if parseTime(expires).Before(time.Now()) {
-		_, _ = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token = ?`, token)
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token = ?`, hashed)
 		return nil, ErrNotFound
 	}
 	return s.UserByID(ctx, userID)
 }
 
 func (s *Store) DeleteSession(ctx context.Context, token string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token = ?`, token)
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token = ?`, sessionTokenHash(token))
 	return err
+}
+
+// PruneExpiredSessions removes expired rows from the sessions table and
+// returns how many were deleted.
+func (s *Store) PruneExpiredSessions(ctx context.Context) (int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT token, expires_at FROM sessions`)
+	if err != nil {
+		return 0, err
+	}
+	now := time.Now()
+	var expired []string
+	for rows.Next() {
+		var tok, exp string
+		if err := rows.Scan(&tok, &exp); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		if parseTime(exp).Before(now) {
+			expired = append(expired, tok)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	var deleted int64
+	for _, tok := range expired {
+		res, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token = ?`, tok)
+		if err != nil {
+			return deleted, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			deleted += n
+		}
+	}
+	return deleted, nil
 }
 
 func randomHex(n int) string {
@@ -997,7 +1049,34 @@ func (s *Store) ImageOwner(ctx context.Context, name string) (int64, error) {
 	return storyID, nil
 }
 
+// ErrInvalidImage indicates an uploaded file could not be decoded as a bounded image.
+var ErrInvalidImage = errors.New("not a readable image")
+
+const (
+	maxImageSide   = 8192
+	maxImagePixels = 36_000_000
+)
+
+// CheckImageBounds inspects an image header without decoding pixels so a
+// compressed decompression bomb cannot exhaust container memory.
+func CheckImageBounds(data []byte) error {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 {
+		return fmt.Errorf("empty image")
+	}
+	if cfg.Width > maxImageSide || cfg.Height > maxImageSide || int64(cfg.Width)*int64(cfg.Height) > maxImagePixels {
+		return fmt.Errorf("image dimensions %dx%d exceed limit", cfg.Width, cfg.Height)
+	}
+	return nil
+}
+
 func makeThumb(data []byte) ([]byte, error) {
+	if err := CheckImageBounds(data); err != nil {
+		return nil, err
+	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
@@ -1148,7 +1227,7 @@ func scanRef(row scanner) (*Ref, error) {
 func (s *Store) InsertRef(ctx context.Context, storyID, characterID int64, filename, note string, data []byte, maxSide int) (*Ref, error) {
 	normalized, err := NormalizeImage(data, maxSide)
 	if err != nil {
-		return nil, fmt.Errorf("%s: not a readable image (PNG, JPEG, GIF or WebP)", filename)
+		return nil, fmt.Errorf("%s: %w (PNG, JPEG, GIF or WebP)", filename, ErrInvalidImage)
 	}
 	name, err := s.SaveImage(ctx, storyID, "png", normalized)
 	if err != nil {
@@ -1215,6 +1294,9 @@ func (s *Store) DeleteRef(ctx context.Context, id int64) error {
 // NormalizeImage decodes any supported image and re-encodes it as PNG,
 // downscaling so the longer side is at most maxSide pixels.
 func NormalizeImage(data []byte, maxSide int) ([]byte, error) {
+	if err := CheckImageBounds(data); err != nil {
+		return nil, err
+	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err

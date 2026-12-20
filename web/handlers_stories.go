@@ -2,8 +2,11 @@ package web
 
 import (
 	"archive/zip"
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime/multipart"
 	"net/http"
 	"strconv"
@@ -107,14 +110,21 @@ func uploadsFieldMax(r *http.Request, name string, maxFile int64) ([]*multipart.
 	return out, nil
 }
 
-// Upload caps. References are normalized to refMaxSide pixels on the
+// Upload and input caps. References are normalized to refMaxSide pixels on the
 // long edge before storage, so a 5 MB photo becomes a few hundred KB.
 const (
-	maxUploadFile  = 5 << 20
-	maxUploadTotal = 20 << 20
-	maxSheetFile   = 10 << 20
-	refMaxSide     = 1200
-	sheetMaxSide   = 2048
+	maxUploadFile      = 5 << 20
+	maxUploadTotal     = 20 << 20
+	maxSheetFile       = 10 << 20
+	refMaxSide         = 1200
+	sheetMaxSide       = 2048
+	maxTitleRunes      = 200
+	maxScriptBytes     = 100_000
+	maxScriptHTMLBytes = 250_000
+	maxFeedbackRunes   = 4000
+	maxNoteRunes       = 500
+	maxNameRunes       = 120
+	maxFieldRunes      = 2000
 )
 
 // refRoom is how many more references a character may take.
@@ -139,23 +149,36 @@ func (s *server) saveRefs(r *http.Request, storyID, characterID int64, files []*
 		if err != nil {
 			return err
 		}
-		data, err := io.ReadAll(io.LimitReader(f, 21<<20))
+		data, err := io.ReadAll(io.LimitReader(f, maxUploadFile+1))
 		f.Close()
 		if err != nil {
 			return err
 		}
-		if _, err := s.st.InsertRef(r.Context(), storyID, characterID, fh.Filename, note, data, refMaxSide); err != nil {
+		if _, err := s.st.InsertRef(r.Context(), storyID, characterID, cleanFilename(fh.Filename), note, data, refMaxSide); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+func safeRefError(err error) string {
+	if errors.Is(err, store.ErrInvalidImage) {
+		return err.Error()
+	}
+	log.Printf("save ref: %v", err)
+	return "Could not save the uploaded image. Try again in a moment."
+}
+
 func (s *server) createStory(w http.ResponseWriter, r *http.Request) {
 	clean, text := scriptInput(r.FormValue("script_html"), r.FormValue("script"))
-	f := views.ScriptFormData{Title: field(r, "title"), Script: text, ScriptHTML: clean}
-	if len(strings.Fields(f.Script)) < 30 {
+	f := views.ScriptFormData{Title: trimRunes(field(r, "title"), maxTitleRunes), Script: text, ScriptHTML: clean}
+	switch {
+	case len(strings.Fields(f.Script)) < 30:
 		f.Error = "Paste at least a few paragraphs — around 30 words is the minimum for a story worth drawing."
+	case len(f.Script) > maxScriptBytes || len(f.ScriptHTML) > maxScriptHTMLBytes:
+		f.Error = "That script is too long (100 KB max). Trim it down and try again."
+	}
+	if f.Error != "" {
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		render(w, r, views.Shell(s.shell(r, "New story"), views.ScriptForm(f)))
 		return
@@ -196,11 +219,13 @@ func (s *server) updateScript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clean, text := scriptInput(r.FormValue("script_html"), r.FormValue("script"))
-	f := views.ScriptFormData{Story: st, Title: field(r, "title"), Script: text, ScriptHTML: clean}
+	f := views.ScriptFormData{Story: st, Title: trimRunes(field(r, "title"), maxTitleRunes), Script: text, ScriptHTML: clean}
 	status := http.StatusUnprocessableEntity
 	switch {
 	case len(strings.Fields(f.Script)) < 30:
 		f.Error = "Paste at least a few paragraphs — around 30 words is the minimum for a story worth drawing."
+	case len(f.Script) > maxScriptBytes || len(f.ScriptHTML) > maxScriptHTMLBytes:
+		f.Error = "That script is too long (100 KB max). Trim it down and try again."
 	case s.jobs.Busy(st.ID):
 		f.Error = "The story is still being worked on. Wait for it to finish before changing the script."
 		status = http.StatusConflict
@@ -450,7 +475,7 @@ func (s *server) castAdjust(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	fb := field(r, "feedback")
+	fb := trimRunes(field(r, "feedback"), maxFeedbackRunes)
 	if fb == "" {
 		layout.FragmentsStatus(w, r, http.StatusUnprocessableEntity, views.FeedbackField("", "", "Say what should change.", true))
 		return
@@ -506,7 +531,7 @@ func (s *server) characterAdjust(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	files, upErr := uploads(r)
-	fb := field(r, "feedback")
+	fb := trimRunes(field(r, "feedback"), maxFeedbackRunes)
 	if upErr != nil {
 		layout.FragmentsStatus(w, r, http.StatusUnprocessableEntity, views.FeedbackField(fb, "", upErr.Error(), true))
 		return
@@ -525,7 +550,7 @@ func (s *server) characterAdjust(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.saveRefs(r, st.ID, c.ID, files, fb); err != nil {
-		layout.FragmentsStatus(w, r, http.StatusUnprocessableEntity, views.FeedbackField(fb, "", err.Error(), true))
+		layout.FragmentsStatus(w, r, http.StatusUnprocessableEntity, views.FeedbackField(fb, "", safeRefError(err), true))
 		return
 	}
 	art := c.SheetStatus != store.ImagePending
@@ -570,9 +595,14 @@ func (s *server) characterEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := jobs.Fields{
-		Name: field(r, "name"), Role: field(r, "role"), Age: field(r, "age"),
-		Visual: field(r, "visual"), Wardrobe: field(r, "wardrobe"), Items: field(r, "items"), Personality: field(r, "personality"),
-		Redraw: r.FormValue("redraw") != "",
+		Name:        trimRunes(field(r, "name"), maxNameRunes),
+		Role:        trimRunes(field(r, "role"), maxNameRunes),
+		Age:         trimRunes(field(r, "age"), maxDisplayRunes),
+		Visual:      trimRunes(field(r, "visual"), maxFieldRunes),
+		Wardrobe:    trimRunes(field(r, "wardrobe"), maxFieldRunes),
+		Items:       trimRunes(field(r, "items"), maxFieldRunes),
+		Personality: trimRunes(field(r, "personality"), maxFieldRunes),
+		Redraw:      r.FormValue("redraw") != "",
 	}
 	if f.Name == "" || f.Visual == "" {
 		draft := *c
@@ -656,7 +686,7 @@ func (s *server) characterSheet(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	data, err := io.ReadAll(io.LimitReader(f, 21<<20))
+	data, err := io.ReadAll(io.LimitReader(f, maxSheetFile+1))
 	f.Close()
 	if err != nil {
 		s.fail(w, r, err)
@@ -664,7 +694,7 @@ func (s *server) characterSheet(w http.ResponseWriter, r *http.Request) {
 	}
 	png, err := store.NormalizeImage(data, sheetMaxSide)
 	if err != nil {
-		s.answerEither(w, r, st, c, toast(components.ToastDestructive, "No sheet uploaded", files[0].Filename+": not a readable image (PNG, JPEG, GIF or WebP)"))
+		s.answerEither(w, r, st, c, toast(components.ToastDestructive, "No sheet uploaded", cleanFilename(files[0].Filename)+": not a readable image (PNG, JPEG, GIF or WebP)"))
 		return
 	}
 	name, err := s.st.SaveImage(r.Context(), st.ID, "png", png)
@@ -813,6 +843,10 @@ func (s *server) characterLink(w http.ResponseWriter, r *http.Request) {
 	}
 	queued := s.jobs.CharacterBusy(st.ID, c.ID)
 	if err := s.jobs.Link(st.ID, c.ID, src.ID); err != nil {
+		if errors.Is(err, jobs.ErrQueueFull) {
+			s.answerEither(w, r, st, c, views.ClosePanel(), errorToast(err))
+			return
+		}
 		s.fail(w, r, err)
 		return
 	}
@@ -897,8 +931,8 @@ func (s *server) characterRefs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	queued := s.jobs.CharacterBusy(st.ID, c.ID)
-	if err := s.saveRefs(r, st.ID, c.ID, files, field(r, "note")); err != nil {
-		s.answerEither(w, r, st, c, toast(components.ToastDestructive, "Nothing attached", err.Error()))
+	if err := s.saveRefs(r, st.ID, c.ID, files, trimRunes(field(r, "note"), maxNoteRunes)); err != nil {
+		s.answerEither(w, r, st, c, toast(components.ToastDestructive, "Nothing attached", safeRefError(err)))
 		return
 	}
 	art := c.SheetStatus != store.ImagePending
@@ -1168,7 +1202,7 @@ func (s *server) pagesAdjust(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	fb := field(r, "feedback")
+	fb := trimRunes(field(r, "feedback"), maxFeedbackRunes)
 	if fb == "" {
 		layout.FragmentsStatus(w, r, http.StatusUnprocessableEntity, views.FeedbackField("", "", "Say what should change.", true))
 		return
@@ -1242,7 +1276,7 @@ func (s *server) pageAdjust(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	fb := field(r, "feedback")
+	fb := trimRunes(field(r, "feedback"), maxFeedbackRunes)
 	if fb == "" {
 		layout.FragmentsStatus(w, r, http.StatusUnprocessableEntity, views.FeedbackField("", "", "Say what should change.", true))
 		return
@@ -1358,7 +1392,7 @@ func (s *server) pageRedraw(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := s.jobs.RenderPage(st.ID, p.ID, field(r, "feedback")); err != nil {
+	if err := s.jobs.RenderPage(st.ID, p.ID, trimRunes(field(r, "feedback"), maxFeedbackRunes)); err != nil {
 		s.answerBook(w, r, st, views.CloseModal(), errorToast(err))
 		return
 	}
@@ -1419,11 +1453,14 @@ func (s *server) downloadPDF(w http.ResponseWriter, r *http.Request) {
 		}
 		pp = append(pp, pdf.Page{Image: b})
 	}
+	var buf bytes.Buffer
+	if err := pdf.Write(&buf, st.Title, pp); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.pdf"`, fileStem(st.Title)))
-	if err := pdf.Write(w, st.Title, pp); err != nil {
-		s.fail(w, r, err)
-	}
+	_, _ = w.Write(buf.Bytes())
 }
 
 func (s *server) downloadZip(w http.ResponseWriter, r *http.Request) {
@@ -1447,9 +1484,11 @@ func (s *server) downloadZip(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
-		f, _ := zw.Create(fmt.Sprintf("%s/page-%02d.png", stem, p.Number))
-		_, _ = f.Write(b)
+		if f, err := zw.Create(fmt.Sprintf("%s/page-%02d.png", stem, p.Number)); err == nil {
+			_, _ = f.Write(b)
+		}
 	}
+	seenChars := map[string]int{}
 	for _, c := range chars {
 		if c.SheetStatus != store.ImageReady {
 			continue
@@ -1458,8 +1497,14 @@ func (s *server) downloadZip(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
-		f, _ := zw.Create(fmt.Sprintf("%s/characters/%s.png", stem, fileStem(c.Name)))
-		_, _ = f.Write(b)
+		cname := fileStem(c.Name)
+		seenChars[cname]++
+		if seenChars[cname] > 1 {
+			cname = fmt.Sprintf("%s-%d", cname, seenChars[cname])
+		}
+		if f, err := zw.Create(fmt.Sprintf("%s/characters/%s.png", stem, cname)); err == nil {
+			_, _ = f.Write(b)
+		}
 	}
 	if f, err := zw.Create(stem + "/script.txt"); err == nil {
 		_, _ = f.Write([]byte(st.Script))

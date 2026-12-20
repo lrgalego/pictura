@@ -2,6 +2,8 @@ package pdf
 
 import (
 	"bytes"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
@@ -55,6 +57,27 @@ func TestWriteRejectsBadImages(t *testing.T) {
 	var out bytes.Buffer
 	if err := Write(&out, "x", []Page{{Image: []byte("not an image")}}); err == nil {
 		t.Fatal("expected a decode error")
+	}
+	// Oversized PNG header is rejected before allocating pixels.
+	var bomb bytes.Buffer
+	bomb.Write([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
+	var ihdr [13]byte
+	binary.BigEndian.PutUint32(ihdr[0:4], 20000)
+	binary.BigEndian.PutUint32(ihdr[4:8], 20000)
+	ihdr[8], ihdr[9] = 8, 2
+	var lb [4]byte
+	binary.BigEndian.PutUint32(lb[:], 13)
+	bomb.Write(lb[:])
+	bomb.WriteString("IHDR")
+	bomb.Write(ihdr[:])
+	c := crc32.NewIEEE()
+	_, _ = c.Write([]byte("IHDR"))
+	_, _ = c.Write(ihdr[:])
+	var cb [4]byte
+	binary.BigEndian.PutUint32(cb[:], c.Sum32())
+	bomb.Write(cb[:])
+	if err := Write(&out, "x", []Page{{Image: bomb.Bytes()}}); err == nil || !strings.Contains(err.Error(), "exceed limit") {
+		t.Fatalf("expected dimension limit error, got %v", err)
 	}
 }
 

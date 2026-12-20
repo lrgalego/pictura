@@ -135,8 +135,8 @@ func TestVoicePreviewCacheAndErrors(t *testing.T) {
 	}
 	sp.fail = true
 	resp, body := e2.get(base + "/voices/" + pipeline.Voices[3].ID + "/preview")
-	if resp.StatusCode != http.StatusBadGateway || !strings.Contains(body, "quota exceeded") {
-		t.Fatalf("failed synthesis: %d %s", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusBadGateway || strings.Contains(body, "quota exceeded") || !strings.Contains(body, "could not generate voice preview") {
+		t.Fatalf("failed synthesis should hide raw upstream error: %d %s", resp.StatusCode, body)
 	}
 }
 

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
+	"log"
 	"net/http"
 	"sync"
 
@@ -198,8 +200,10 @@ func (s *server) panels(ctx context.Context, name string) []pipeline.Box {
 		return nil // not kept: the next poll tries again
 	}
 	var found []pipeline.Box
-	if img, _, err := image.Decode(bytes.NewReader(data)); err == nil {
-		found = pipeline.FindPanels(img)
+	if err := store.CheckImageBounds(data); err == nil {
+		if img, _, err := image.Decode(bytes.NewReader(data)); err == nil {
+			found = pipeline.FindPanels(img)
+		}
 	}
 	panelCache.put(name, found)
 	return found
@@ -254,7 +258,8 @@ func (s *server) readData(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := s.readState(r, st)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		log.Printf("readData story %d: %v", st.ID, err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -271,7 +276,8 @@ func (s *server) readPrepare(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := s.readState(r, st)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		log.Printf("readPrepare story %d: %v", st.ID, err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 	need := false
@@ -283,7 +289,12 @@ func (s *server) readPrepare(w http.ResponseWriter, r *http.Request) {
 	started := false
 	if need && !d.Preparing {
 		if err := s.jobs.Narrate(st.ID); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			if errors.Is(err, jobs.ErrQueueFull) {
+				http.Error(w, err.Error(), http.StatusTooManyRequests)
+				return
+			}
+			log.Printf("readPrepare narrate story %d: %v", st.ID, err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return
 		}
 		started = true

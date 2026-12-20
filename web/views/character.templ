@@ -312,7 +312,7 @@ templ characterMain(v CharacterView) {
 						} else {
 							Upload a finished sheet
 						}
-						<input type="file" name="sheet" accept="image/*" class="visually-hidden" onchange="this.form.requestSubmit()" disabled?={ v.busy() }/>
+						<input type="file" name="sheet" accept="image/*" class="visually-hidden" data-autosubmit="true" disabled?={ v.busy() }/>
 					</label>
 				</form>
 			</div>
@@ -338,7 +338,7 @@ templ characterMain(v CharacterView) {
 				<label class="ref-upload__pick btn btn--outline btn--sm">
 					@components.IconPlus()
 					Add images
-					<input type="file" name="references" accept="image/*" multiple class="visually-hidden" onchange="this.form.requestSubmit()" disabled?={ v.busy() }/>
+					<input type="file" name="references" accept="image/*" multiple class="visually-hidden" data-autosubmit="true" disabled?={ v.busy() }/>
 				</label>
 				<span class="note">{ fmt.Sprintf("Up to %d more, 5 MB each.", MaxRefs-len(v.Refs)) }</span>
 			</form>

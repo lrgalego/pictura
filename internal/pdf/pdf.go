@@ -16,6 +16,11 @@ type Page struct {
 	Image []byte // PNG or JPEG bytes
 }
 
+const (
+	maxPDFImageSide   = 8192
+	maxPDFImagePixels = 36_000_000
+)
+
 // Write encodes the pages into w. Each page is sized to the image's aspect
 // ratio at a 612pt (US letter) width.
 func Write(w io.Writer, title string, pages []Page) error {
@@ -32,6 +37,13 @@ func Write(w io.Writer, title string, pages []Page) error {
 	add(nil)
 	var kids []int
 	for _, p := range pages {
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(p.Image))
+		if err != nil {
+			return fmt.Errorf("decode page image: %w", err)
+		}
+		if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxPDFImageSide || cfg.Height > maxPDFImageSide || int64(cfg.Width)*int64(cfg.Height) > maxPDFImagePixels {
+			return fmt.Errorf("decode page image: dimensions %dx%d exceed limit", cfg.Width, cfg.Height)
+		}
 		img, _, err := image.Decode(bytes.NewReader(p.Image))
 		if err != nil {
 			return fmt.Errorf("decode page image: %w", err)

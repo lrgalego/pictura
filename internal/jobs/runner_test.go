@@ -1478,3 +1478,28 @@ func TestCurrentPartsDescribeALine(t *testing.T) {
 		t.Fatal("empty line")
 	}
 }
+
+func TestQueueDepthCap(t *testing.T) {
+	e := newEnv(t)
+	release := make(chan struct{})
+	started := make(chan struct{})
+	// First job occupies storyRunning; subsequent maxQueuedPerStory jobs queue up.
+	if err := e.r.start(e.sto.ID, "block", "blocking", 0, func(ctx context.Context, report reporter) error {
+		close(started)
+		<-release
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	for i := 0; i < maxQueuedPerStory; i++ {
+		if err := e.r.start(e.sto.ID, "noop", "queued", 0, func(ctx context.Context, report reporter) error { return nil }); err != nil {
+			t.Fatalf("queue slot %d failed: %v", i, err)
+		}
+	}
+	if err := e.r.start(e.sto.ID, "overflow", "too many", 0, func(ctx context.Context, report reporter) error { return nil }); !errors.Is(err, ErrQueueFull) {
+		t.Fatalf("expected ErrQueueFull, got %v", err)
+	}
+	close(release)
+	e.wait()
+}

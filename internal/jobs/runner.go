@@ -174,7 +174,32 @@ func (r *Runner) startChar(storyID, charID int64, kind, message string, total in
 	return r.enqueue(storyID, charID, 0, kind, message, total, fn)
 }
 
+// ErrQueueFull is returned when a story already has too many jobs queued.
+var ErrQueueFull = errors.New("too many jobs are already queued for this story; wait for them to finish")
+
+const (
+	maxQueuedPerStory = 16
+	maxQueuedTotal    = 128
+)
+
+func (r *Runner) queueFullLocked(storyID int64) bool {
+	if len(r.queues[storyID]) >= maxQueuedPerStory {
+		return true
+	}
+	total := 0
+	for _, q := range r.queues {
+		total += len(q)
+	}
+	return total >= maxQueuedTotal
+}
+
 func (r *Runner) enqueue(storyID, charID, pageID int64, kind, message string, total int, fn func(ctx context.Context, report reporter) error) error {
+	r.mu.Lock()
+	if r.queueFullLocked(storyID) {
+		r.mu.Unlock()
+		return ErrQueueFull
+	}
+	r.mu.Unlock()
 	job, err := r.st.CreateJob(context.Background(), storyID, charID, kind, message, total)
 	if err != nil {
 		return err
@@ -186,6 +211,11 @@ func (r *Runner) enqueue(storyID, charID, pageID int64, kind, message string, to
 		job.PageID = pageID
 	}
 	r.mu.Lock()
+	if r.queueFullLocked(storyID) {
+		r.mu.Unlock()
+		_ = r.st.FinishJob(context.Background(), job.ID, ErrQueueFull.Error())
+		return ErrQueueFull
+	}
 	r.queues[storyID] = append(r.queues[storyID], &task{job: job, kind: kind, charID: charID, fn: fn})
 	r.mu.Unlock()
 	r.pump(storyID)

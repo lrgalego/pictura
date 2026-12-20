@@ -74,6 +74,20 @@ func main() {
 	} else if n > 0 {
 		log.Printf("sweep: reclaimed %d orphaned image(s)", n)
 	}
+	if n, err := st.PruneExpiredSessions(context.Background()); err != nil {
+		log.Printf("prune sessions: %v", err)
+	} else if n > 0 {
+		log.Printf("prune sessions: removed %d expired session(s)", n)
+	}
+	go func() {
+		t := time.NewTicker(time.Hour)
+		defer t.Stop()
+		for range t.C {
+			if _, err := st.PruneExpiredSessions(context.Background()); err != nil {
+				log.Printf("prune sessions: %v", err)
+			}
+		}
+	}()
 
 	// Every call to a model service is kept, for the admin page.
 	record := func(_ context.Context, c usage.Call) {
@@ -159,6 +173,9 @@ func main() {
 		Addr:              fmt.Sprintf("%s:%d", *host, *port),
 		Handler:           web.Router(web.Deps{Store: st, Jobs: runner, Fake: key == "" || *fakeAI, Voice: voice, Models: router, Meta: metaClient, OpenAI: openaiClient, OpenRouter: standIn, Gemini: geminiClient, Eleven: eleven}),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      5 * time.Minute,
+		IdleTimeout:       120 * time.Second,
 	}
 	log.Printf("listening on %s", srv.Addr)
 	log.Fatal(srv.ListenAndServe())

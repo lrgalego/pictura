@@ -1,0 +1,22 @@
+# Exclude secrets, local state, git metadata, and non-build artifacts
+# from the Docker build context and BuildKit layer cache.
+.git
+.gitignore
+.githooks
+.direnv
+.env
+.env.*
+.op-token
+.claude
+bin/
+data/
+reports/
+research_notes/
+cmd/boardbench/
+cmd/readbench/
+cmd/textbench/
+coverage.out
+*.db
+*.db-wal
+*.db-shm
+*.log
